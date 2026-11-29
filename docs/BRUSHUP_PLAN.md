@@ -6,7 +6,7 @@
 ## 実装セッションへの前提知識
 
 - モノレポ構成: `apps/web` (Vite+React, JSX+インラインスタイル), `apps/mobile` (Expo+RN), `functions/` (Cloudflare Pages Functions = API), `workers/` (RSS プロキシ、現在未使用), `packages/shared`。DB は Supabase PostgreSQL。
-- スキーマと設計は `docs/DESIGN.md`、API 仕様は `docs/API.md`、過去の機能計画は `docs/FEATURE_PLAN.md` を参照。
+- スキーマと設計は `docs/DESIGN.md`、API 仕様は `docs/API.md` を参照。過去の機能計画（旧 `docs/FEATURE_PLAN.md`）は削除済みで、`git show 18fba3a:docs/FEATURE_PLAN.md` で読める。
 - **デプロイ**: ルートから `npx wrangler pages deploy`(パス引数なし)。`wrangler.toml` の `pages_build_output_dir` が効く。パス引数を付けると `functions/` が除外されて全 API が 405 になる（既知の事故）。
 - セルフホスト前提のプロダクト。SignIn/SignUp の Server URL placeholder は `feedown.pages.dev` のままにする（セルフホスターが自分の URL を入れる UX）。
 - 無料枠運用が設計思想（Supabase 500MB / Cloudflare Workers 10万req/日 / KV write 1,000/日）。無料枠を食いつぶす実装は不可。
@@ -24,21 +24,21 @@
 | 1 | 期限切れ記事のクリーンアップ ✅ | A: 信頼性 | **P1** | 小 | functions, docs |
 | 2 | バックグラウンド自動更新 (Cron) ⏸ ※端末側で代替済み (1.0.15) | A: 信頼性 | **P1** | 中 | workers, functions |
 | 3 | CI (GitHub Actions) ⏸ | A: 信頼性 | **P1** | 小 | .github |
-| 4 | フィード取得エラーの可視化 | A: 信頼性 | **P1** | 小 | functions, web, mobile |
+| 4 | フィード取得エラーの可視化 ✅ | A: 信頼性 | **P1** | 小 | functions, web, mobile |
 | 5 | Web リーダーモード ✅ | B: Web UX | P2 | 中 | web |
 | 6 | 記事検索 | B: Web UX | P2 | 中 | functions, web, mobile |
 | 7 | 未読件数バッジ | B: Web UX | P2 | 小 | functions, web, mobile |
-| 8 | モバイル オフラインキャッシュ | C: Mobile UX | P2 | 中 | mobile |
+| 8 | モバイル オフラインキャッシュ ✅ ※既読キュー (Phase 2) は未実装 | C: Mobile UX | P2 | 中 | mobile |
 | 9 | axios 等の依存更新 | D: コード品質 | P2 | 小 | mobile |
 | 10 | Web キーボードショートカット ✅ | B: Web UX | P3 | 小 | web |
 | 11 | Web 巨大ページの分割 ⏸ | D: コード品質 | P3 | 中 | web |
 | 12 | Redux スタック整理 | D: コード品質 | P3 | 中 | mobile |
 | 13 | README / ドキュメント同期 ✅ | E: docs | P3 | 小 | docs, README |
-| 14 | aiCache の 7日 TTL / eviction | F: AI | **P1** | 小 | mobile |
+| 14 | aiCache の 7日 TTL / eviction ✅ | F: AI | **P1** | 小 | mobile |
 | 15 | バックグラウンド先回り要約 | F: AI | P2 | 大 | mobile |
 | 16 | 本文読み上げ (Reader Mode TTS) | F: AI | P3 | 中 | mobile |
 | 17 | 意味検索 (embedding) | F: AI | P3 | 大 | mobile |
-| 18 | フィード自動発見 (サイトURLから追加) | G: 新機能 | P2 | 小 | functions, web, mobile |
+| 18 | フィード自動発見 (サイトURLから追加) ✅ | G: 新機能 | P2 | 小 | functions, web, mobile |
 | 19 | フィードのフォルダ分類 ❌ | G: 新機能 | P2 | 中 | functions, web, mobile, docs |
 | 20 | キーワードミュート ❌ | G: 新機能 | P3 | 中 | functions, web, mobile, docs |
 | 21 | 今日のダイジェスト画面 ⏸ | G: 新機能 | P3 | 中 | mobile |
@@ -47,7 +47,7 @@
 | 24 | Web AI 要約・翻訳 (Chrome Built-in AI) | G: 新機能 | P2 | 小 | web |
 | 25 | 自然言語ハイライトルール (SemIf 方式) ⏸ | F: AI | P3 | 中 | mobile |
 | 26 | Expo SDK 58 + executorch + llama.rn 一括更新 ✅ | D: コード品質 | **P1** | 大 | mobile |
-| 27 | 新着通知の強化（内訳・単独記事・フィード別・キーワード・ホームのベル） | C: Mobile UX | P2 | 中 | mobile |
+| 27 | 新着通知の強化（内訳・単独記事・フィード別・キーワード・ホームのベル） ✅ | C: Mobile UX | P2 | 中 | mobile |
 
 凡例: ✅ = 完了・出荷済み / ⏸ = 見送り（下記「判断記録」参照）/ ❌ = 却下（同）
 
@@ -56,6 +56,19 @@
 ## 判断記録
 
 進捗と「見送り（⏸）」の判断をここに残す。⏸ は**恒久却下ではなく、そのセッションでの優先度判断による保留**。再開時はこの記録を読んでから着手/再判断すること。
+
+### 2026-11-30 セッション
+
+- **全体チャットを検討（未着手）**: 記事ごとのチャットとは別に、直近の記事をもとに答えるチャットを検討した。段階 A は直近の記事のタイトルと概要を渡す。B は選んだ記事の本文を渡す。C は #17 で関係する記事を選ぶ。実装するかは保留。先に LFM3-1.7B が使えるかを Mac で確かめる（`docs/HANDOFF_TO_MAC.md`）。LFM3 は llama.rn 0.13.0-rc.12（同梱の llama.cpp は b12445）で対応しており、rc.8 と executorch 0.11.1 では動かない。
+- **ウェブ検索は入れない**: LLM がウェブを検索する機能は見送った。検索 API（Brave、Tavily など）には API キーと利用量に応じた費用がかかり、「AI は端末内で完結する」という方針から外れる。端末内の小さいモデルでは、検索結果をまとめた答えの質も安定しない。汎用チャット（記事を渡さないもの）も同じ理由で入れない。
+
+### 2026-11-24 セッション（一括実装、1.0.17）
+
+- **完了・出荷**: #4、#8（読み取りキャッシュとバックグラウンド先読み）、#14、#18、#27 の残り、新規の D（キーワード強調）をまとめて実装し、モバイル 1.0.17 として出荷した。サーバーと Web は 2026-11-24 に本番デプロイ済み。#27 は 1.0.16 で出荷済みだったが、✅ を付け忘れていたのでここで付けた。
+- **D キーワード強調（新規）**: 1.0.16 のキーワード通知（27d）のキーワードを、Home の記事一覧にも使う。一致した記事は、タイトル中の一致した部分に蛍光ペン風の背景を付け、メタ行にチップを出す。照合は NFKC 正規化と大文字小文字の無視。記事を隠さないので、#20 の却下理由には当たらない。最初は記事カードに帯も付けたが、チップとタイトルの印で足りるので外した（c41d9a9）。対象はモバイルだけ。キーワードは端末ローカルで、Web と同期しない（主な用途はモバイルの通知で、Web での使い道は強調表示しかないため）。
+- **#8 の範囲**: オフライン時の既読キュー（Phase 2）は作っていない。オフラインで既読にすると、いまも失敗してトーストが出る。
+- **この回に入れなかったもの**: キーワードの Web 同期、「Keyword」フィルタ、更新が止まったフィードの通知。
+- **ついでの修正**: フィードのアイコンを、フィードの URL のホストではなく、サイトから取るようにした（380478b）。テスト用アカウントの 3 件制限の統合テストが、メールアドレスの形式違いで前から失敗していたので直した（d518610）。
 
 ### 2026-11-22 セッション
 
@@ -136,7 +149,7 @@ Track G 全項目 + セッション内で出た新規4案をひとつずつ検�
 
 **問題**: ユーザーが手動リフレッシュしない限りフィードが更新されない。アプリを開いてから待たされる。
 
-**既存計画あり**: `docs/FEATURE_PLAN.md` の「4. バックグラウンド自動更新」に方法A(専用 Cron Worker)/方法B(GitHub Actions) の詳細計画が既にある。**方法A（Cloudflare Worker + Cron Trigger、6時間ごと）を採用**する。
+**既存計画あり**: 旧 `docs/FEATURE_PLAN.md`（`git show 18fba3a:docs/FEATURE_PLAN.md`）の「4. バックグラウンド自動更新」に方法A(専用 Cron Worker)/方法B(GitHub Actions) の詳細計画が既にある。**方法A（Cloudflare Worker + Cron Trigger、6時間ごと）を採用**する。
 
 **補足方針**:
 - 新規 Worker `workers/cron-refresh/` を作る。Pages Functions は Cron 非対応。
@@ -224,7 +237,7 @@ j/k: 記事移動、Enter/o: 詳細を開く、m: 既読トグル、s: お気に
 
 ### 8. モバイル オフラインキャッシュ 【P2・中】
 
-**問題**: `docs/PROGRESS.md` の「将来の機能追加」に残っている未実装項目。電波のない環境で記事一覧すら見られない。
+**問題**: 旧 `docs/PROGRESS.md` の「将来の機能追加」に残っている未実装項目。電波のない環境で記事一覧すら見られない。
 
 **実装方針**:
 - 最後に取得した記事一覧（50〜100件）を AsyncStorage にキャッシュ。`FeedsContext.js` の `fetchArticles` 成功時に保存、起動時にネットワーク失敗したらキャッシュから復元し「オフライン表示」バナーを出す。
@@ -389,7 +402,7 @@ mobile に `@reduxjs/toolkit ^1.5.1` + `redux ^4` + `react-redux ^7` + `redux-lo
 
 - `README.md` の Deploy 手順が `npx wrangler pages deploy apps/web/dist` になっている。**これはパス引数付きで functions が除外される誤り**。ルートから引数なし `npx wrangler pages deploy` に修正（`wrangler.toml` の `pages_build_output_dir` が使われる）。
 - README の Features にオンデバイス AI 機能（要約・翻訳・TTS 等、モバイル 1.0.13 で出荷済み）の記載がない。追記。`README.ja.md` も同期。
-- `docs/PROGRESS.md` が 2026-01-24 で止まっている。Phase 14 以降（AI 機能、1.0.9〜1.0.13 リリース）を追記するか、「以降は git log と MOBILE_ON_DEVICE_AI_PLAN.md を参照」と明記して凍結する。
+- 旧 `docs/PROGRESS.md`（削除済み）が 2026-01-24 で止まっている。Phase 14 以降（AI 機能、1.0.9〜1.0.13 リリース）を追記するか、「以降は git log と MOBILE_ON_DEVICE_AI_PLAN.md を参照」と明記して凍結する。
 - 本計画の項目を完了したら、このファイルの表に ✅ を付けること。
 
 ---

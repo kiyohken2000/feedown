@@ -97,9 +97,6 @@ feedown/
 - [セットアップガイド](docs/SETUP.md)
 - [API ドキュメント](docs/API.md)
 - [アーキテクチャ](docs/DESIGN.md)
-- [進捗状況](docs/PROGRESS.md)
-- [引継ぎドキュメント](docs/HANDOFF.md)
-- [仕様書](docs/specification.md)
 
 ## ライセンス
 

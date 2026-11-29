@@ -113,9 +113,6 @@ feedown/
 
 - [Supabase Setup Guide](docs/SUPABASE_SETUP.md)
 - [Architecture](docs/DESIGN.md)
-- [Progress Tracking](docs/PROGRESS.md)
-- [Handoff Documentation](docs/HANDOFF.md)
-- [Specification](docs/specification.md)
 
 ## Environment Variables
 
