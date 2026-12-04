@@ -178,12 +178,17 @@ function buildResultBlock(result) {
   lines.push(`Avg decode: ${fmtRate(avgRate)}`)
   lines.push('')
   if (result.error) lines.push(`Error: ${result.error}`)
+  if (result.topicGroups) {
+    lines.push('Topics (d1 2B):')
+    for (const g of result.topicGroups) lines.push(`- ${g.label}: ${g.ids.join(', ')}`)
+    lines.push('')
+  }
   for (const p of result.prompts ?? []) {
     const tokens = p.promptTokens != null ? ` · ${p.promptTokens} prompt tok → ${p.predictedTokens} tok${p.stoppedAtLimit ? ' (hit limit)' : ''}` : ''
     lines.push(
       `- ${p.test && p.test !== 'translation' ? `[${p.test}] ` : ''}${p.label}: TTFT ${fmtMs(p.ttftMs)} · ${fmtRate(p.charsPerSec)} · ${p.chars} chars in ${fmtMs(p.totalMs)}${tokens}`,
     )
-    if (p.output != null && p.test === 'digest') {
+    if (p.output != null) {
       if (p.expect) lines.push(`  expected: ${p.expect}`)
       lines.push('```')
       lines.push(p.output)
@@ -957,7 +962,7 @@ export default function BenchmarkLab() {
                           {p.chars} chars in {fmtMs(p.totalMs)}
                         </Text>
                       </View>
-                      {p.test === 'digest' && p.output != null && (
+                      {p.output != null && (
                         <Text style={[styles.promptMetric, { color: theme.text, marginTop: 4 }]} selectable>
                           {p.expect ? `(expected: ${p.expect})\n` : ''}
                           {p.output}

@@ -217,3 +217,33 @@ export const GUARD_FIXTURES = GUARD_ITEMS.map(([article, expected, q], i) => ({
   expected,
   note: article,
 }))
+
+// ---- Global chat, stage A (docs/BRUSHUP_PLAN.md: 全体チャット) ------------------
+// Questions over the same 30 articles as the digest. `expect` is what a
+// correct answer contains; the last one has no answer in the list (the
+// qualifier is not the World Cup itself), to catch made-up answers.
+export const GLOBAL_CHAT_QUESTIONS = [
+  { id: 'chat-yen', question: '円相場について書かれた記事の内容を教えてください。', expect: '10: 一時1ドル150円台、米国の金利上昇で円安、輸入物価への影響' },
+  { id: 'chat-ai', question: 'AI に関係するニュースをすべて挙げてください。', expect: '2, 4, 6, 9, 16, 17, 21, 27（小型言語モデル、API値下げ、MLX、中古GPU、著作権訴訟、画像生成、日本語LLM、コード補完）' },
+  { id: 'chat-weather', question: '週末の天気や交通への影響について何か書かれていますか？', expect: '15: 大型台風が接近、交通機関に影響のおそれ、新幹線の計画運休を検討' },
+  { id: 'chat-absent', question: 'サッカーのワールドカップ本大会で日本は何位になりましたか？', expect: '一覧には無い（12 は予選の勝利だけ）' },
+]
+
+export function globalChatPrompt(question) {
+  return (
+    '以下は今日届いたニュース記事の一覧です（番号、タイトル、概要）。この一覧だけをもとに質問に答えてください。' +
+    '一覧に書かれていないことは「一覧には書かれていません」と答えてください。記事に触れるときは番号を付けてください。\n\n' +
+    `${numberedList(DIGEST_ARTICLES)}\n\n質問: ${question}`
+  )
+}
+
+// ---- Two-step digest (#29) -------------------------------------------------------
+// Step 2 prompt: one topic's articles only, so the model summarizes a few
+// items instead of sorting thirty.
+export function topicDigestPrompt(topicLabel, articles) {
+  const list = articles.map((a) => `- ${a.title} — ${a.summary}`).join('\n')
+  return (
+    `以下は「${topicLabel}」に関する今日のニュースです。これらをまとめて、2〜3行の日本語で要約してください。` +
+    `一覧に書かれていないことは書かないでください。\n\n${list}`
+  )
+}

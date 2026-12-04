@@ -9,6 +9,7 @@ import {
   D1_DECISION_MODELS,
   BGE_M3_ZEROSHOT_MODEL,
   BGE_M3_EMBEDDING_MODEL,
+  D1_2B_MODEL,
 } from '../llama/models'
 import { buildJudgeMessages } from '../llama/judge'
 import { JUDGE_SYSTEM, JUDGE_RULE, JUDGE_FIXTURES } from '../llama/judgeFixtures'
@@ -18,8 +19,13 @@ import {
   GUARD_FIXTURES,
   FAVORITE_ARTICLES,
   NEW_ARTICLES,
+  DIGEST_ARTICLES,
+  GLOBAL_CHAT_QUESTIONS,
   articleText,
+  globalChatPrompt,
+  topicDigestPrompt,
 } from '../llama/benchFixtures'
+import { HIGHLIGHT_TOPICS } from '../decision/topics'
 import { classify, contextParamsFor, prepareClassifier } from '../llama/classifiers'
 import { runEmbeddingVariants } from '../llama/embedBench'
 
@@ -110,15 +116,64 @@ const EXECUTORCH_GENERATION_CONFIG = {
 // 生成モデルに流すテスト。1 モデル 1 行のまま、どれを流すかを画面で選ぶ。
 //   summary — 英語の要約 3 本 (速度の比較、verdict 付き)
 //   digest  — 記事 30 件を渡す長い入力 (今日のまとめと一覧からの検索)。出力を読む
+//   digest2 — 2 段階の今日のまとめ (#29): d1 2B で記事を話題に分け、話題ごとに
+//             その記事だけを渡して 2〜3 行でまとめさせる
+//   chat    — 全体チャット段階 A: 30 件の一覧に対する質問 (答えが無い質問を含む)
 export const BENCH_TESTS = [
   { id: 'summary', label: 'Summary prompts' },
   { id: 'digest', label: 'Digest prompts' },
+  { id: 'digest2', label: 'Digest (2-step)' },
+  { id: 'chat', label: 'Global chat' },
 ]
 
-export function promptsForTests(tests) {
-  return tests.flatMap((t) =>
-    (t === 'digest' ? DIGEST_PROMPTS : BENCHMARK_PROMPTS_SUMMARY).map((p) => ({ ...p, test: t })),
-  )
+// Tests whose output is kept and shown (quality is read, not scored)
+export const OUTPUT_TESTS = new Set(['digest', 'digest2', 'chat'])
+
+// topicGroups: from groupByTopic (only needed for digest2)
+export function promptsForTests(tests, { topicGroups = [] } = {}) {
+  return tests.flatMap((t) => {
+    if (t === 'digest') return DIGEST_PROMPTS.map((p) => ({ ...p, test: t }))
+    if (t === 'chat') {
+      return GLOBAL_CHAT_QUESTIONS.map((q) => ({
+        id: q.id,
+        label: q.question,
+        text: globalChatPrompt(q.question),
+        expect: q.expect,
+        maxTokens: 300,
+        test: t,
+      }))
+    }
+    if (t === 'digest2') {
+      return topicGroups.map((g) => ({
+        id: `topic-${g.key}`,
+        label: `${g.label} (${g.articles.length})`,
+        text: topicDigestPrompt(g.label, g.articles),
+        expect: g.articles.map((a) => a.title).join(' / '),
+        maxTokens: 200,
+        test: t,
+      }))
+    }
+    return BENCHMARK_PROMPTS_SUMMARY.map((p) => ({ ...p, test: 'summary' }))
+  })
+}
+
+// Step 1 of the two-step digest: the topic each digest article belongs to,
+// from a d1 2B `choice` over the fixed highlight topics plus "other".
+export const DIGEST_TOPIC_CRITERIA = Object.fromEntries([
+  ...HIGHLIGHT_TOPICS.map((t) => [t.key, t.question.replace(/^この記事は/, '').replace(/の話題ですか？$/, '')]),
+  ['other', 'どれにも当てはまらない'],
+])
+
+export function groupByTopic(assignments) {
+  const groups = new Map()
+  for (const { article, key } of assignments) {
+    if (!key || key === 'other') continue
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(article)
+  }
+  return [...groups.entries()]
+    .map(([key, articles]) => ({ key, label: DIGEST_TOPIC_CRITERIA[key], articles }))
+    .sort((a, b) => b.articles.length - a.articles.length)
 }
 
 // 前の結果に今回の結果を重ねる。今回流さなかったテストの結果は残す
@@ -477,15 +532,17 @@ export function useBenchmarkRunner() {
 
   // executorch backend 用の benchmark
   const runExecutorchBenchmark = useCallback(
-    async (targetModel, tests = ['summary']) => {
+    async (targetModel, tests = ['summary'], extras = {}) => {
       setPhase('loading')
       setProgress(null)
 
       let coldLoadMs = 0
       const modelId = targetModel.id
-      const prompts = promptsForTests(tests)
+      const prompts = promptsForTests(tests, extras)
+      // Read the current LLM: a d1 session for the 2-step digest may have
+      // just released it
       const needsSwap = selectedModel?.id !== modelId
-      const needsLoad = !llm.isReady
+      const needsLoad = !llmRef.current.isReady
 
       if (needsSwap || needsLoad) {
         const coldPromise = new Promise((resolve) => {
@@ -551,7 +608,7 @@ export function useBenchmarkRunner() {
                 charsPerSec: decodeMs > 0 ? chars / (decodeMs / 1000) : 0,
                 test: prompt.test,
                 // digest は出力を読んで質を見る
-                ...(prompt.test === 'digest'
+                ...(OUTPUT_TESTS.has(prompt.test)
                   ? { output: s.lastText, expect: prompt.expect ?? null }
                   : {}),
               })
@@ -602,7 +659,7 @@ export function useBenchmarkRunner() {
   // 測る。translation は Hy-MT2 の翻訳プロンプト、summary / digest は
   // executorch と同じプロンプトをそのまま user ターンに入れる。
   const runLlamaRnBenchmark = useCallback(
-    async (targetModel, tests = ['summary']) => {
+    async (targetModel, tests = ['summary'], extras = {}) => {
       setPhase('loading')
       setProgress(null)
 
@@ -616,7 +673,7 @@ export function useBenchmarkRunner() {
       const prompts =
         kind === 'translation'
           ? BENCHMARK_PROMPTS_TRANSLATION.map((p) => ({ ...p, test: 'translation' }))
-          : promptsForTests(tests)
+          : promptsForTests(tests, extras)
       const toMessage = (prompt) =>
         kind === 'translation' ? buildHyMt2PromptText(prompt.text) : prompt.text
       await flushLog(`[benchmark] loading ${llamaModel.id} (${kind})`)
@@ -625,7 +682,7 @@ export function useBenchmarkRunner() {
         await runWithLlamaRn({
           model: llamaModel,
           // digest は記事 30 件 (~2,000 字) + 出力。長い入力を確かめるため広めに取る
-          contextParams: { n_ctx: tests.includes('digest') ? 8192 : 4096 },
+          contextParams: { n_ctx: tests.includes('digest') || tests.includes('chat') ? 8192 : 4096 },
           onSession: async (ctx) => {
             // cold load は runWithLlamaRn 内部の 400ms swap + initLlama 込み
             coldLoadMs = now() - overallStart
@@ -873,10 +930,56 @@ export function useBenchmarkRunner() {
     [runWithLlamaRn],
   )
 
+  // Step 1 of the 2-step digest, done once per screen visit: the grouping
+  // does not depend on the generation model being measured
+  const topicGroupsRef = useRef(null)
+  const getTopicGroups = useCallback(async () => {
+    if (topicGroupsRef.current) return topicGroupsRef.current
+    const assignments = []
+    await flushLog('[digest2] sorting the 30 articles into topics with d1 2B')
+    await runWithLlamaRn({
+      model: D1_2B_MODEL,
+      contextParams: contextParamsFor(D1_2B_MODEL),
+      onSession: async (ctx) => {
+        await prepareClassifier(ctx, D1_2B_MODEL)
+        await flushLog(`[digest2] decision ${JSON.stringify(ctx.model?.decision)}`)
+        setPhase('running')
+        for (let i = 0; i < DIGEST_ARTICLES.length; i++) {
+          if (cancelRef.current) return
+          setProgress({ promptIdx: i, total: DIGEST_ARTICLES.length, label: 'sorting into topics (d1 2B)' })
+          const article = DIGEST_ARTICLES[i]
+          const start = now()
+          const res = await ctx.decide({
+            state: `${article.title}\n${article.summary}`,
+            questions: {
+              topic: { type: 'choice', instructions: 'この記事の話題はどれですか？', criteria: DIGEST_TOPIC_CRITERIA },
+            },
+          })
+          const answer = res?.answers?.topic
+          assignments.push({ article, key: answer?.choice ?? null })
+          console.log(`[digest2] ${article.id} → ${answer?.choice} (${answer?.confidence?.toFixed?.(2)}) ${Math.round(now() - start)} ms ${article.title}`)
+        }
+      },
+    })
+    const groups = groupByTopic(assignments)
+    if (!cancelRef.current) topicGroupsRef.current = groups
+    return groups
+  }, [runWithLlamaRn])
+
   const runBenchmark = useCallback(
     async (targetModel, { tests = ['summary'] } = {}) => {
       if (!targetModel) return null
       try {
+        const extras = {}
+        let topicGroups = null
+        if (targetModel.kind === 'summary' && tests.includes('digest2')) {
+          topicGroups = await getTopicGroups()
+          extras.topicGroups = topicGroups
+        }
+        const withGroups = (r) =>
+          r && topicGroups
+            ? { ...r, topicGroups: topicGroups.map((g) => ({ label: g.label, ids: g.articles.map((a) => a.id) })) }
+            : r
         if (targetModel.kind === 'judge') {
           return await runJudgeBenchmark(targetModel)
         }
@@ -884,9 +987,9 @@ export function useBenchmarkRunner() {
           return await runEmbedBenchmark(targetModel)
         }
         if (targetModel.backend === 'llama.rn') {
-          return await runLlamaRnBenchmark(targetModel, tests)
+          return withGroups(await runLlamaRnBenchmark(targetModel, tests, extras))
         }
-        return await runExecutorchBenchmark(targetModel, tests)
+        return withGroups(await runExecutorchBenchmark(targetModel, tests, extras))
       } catch (err) {
         console.warn('[benchmark] runBenchmark threw:', err?.message ?? err)
         stateRef.current = null
@@ -895,7 +998,7 @@ export function useBenchmarkRunner() {
         return null
       }
     },
-    [runExecutorchBenchmark, runLlamaRnBenchmark, runJudgeBenchmark, runEmbedBenchmark],
+    [runExecutorchBenchmark, runLlamaRnBenchmark, runJudgeBenchmark, runEmbedBenchmark, getTopicGroups],
   )
 
   const reset = useCallback(() => {
