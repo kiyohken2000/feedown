@@ -5,6 +5,6 @@ const dummyUser = {
   userName: 'abcdef'
 }
 
-const appVersion = '1.0.17'
+const appVersion = '1.0.18'
 
 export { dummyUser, isAutoLogin, appVersion }
