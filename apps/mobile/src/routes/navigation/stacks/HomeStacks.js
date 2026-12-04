@@ -4,6 +4,7 @@ import { navigationProps } from './navigationProps/navigationProps'
 
 import Home from '../../../scenes/home/Home'
 import ArticleDetail from '../../../scenes/article/ArticleDetail'
+import Digest from '../../../scenes/digest/Digest'
 
 const Stack = createStackNavigator()
 
@@ -28,6 +29,13 @@ export const HomeStacks = () => {
         component={ArticleDetail}
         options={{
           title: 'Article',
+        }}
+      />
+      <Stack.Screen
+        name="Digest"
+        component={Digest}
+        options={{
+          title: "Today's Digest",
         }}
       />
     </Stack.Navigator>

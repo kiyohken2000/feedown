@@ -24,6 +24,7 @@ import { loadBgSettings } from '../../utils/backgroundRefresh'
 import { keywordRanges, matchKeyword } from '../../utils/newArticleNotifications'
 import { useSimilarArticles } from '../../ai/similar/useSimilarArticles'
 import { useReadLater } from '../../contexts/ReadLaterContext'
+import { useAi } from '../../contexts/AiContext'
 import { useTopicHighlights } from '../../ai/decision/useTopicHighlights'
 
 export default function Home() {
@@ -131,6 +132,20 @@ export default function Home() {
   // "For you": articles close to the favorites (on-device embeddings, opt-in
   // in AI Settings)
   const similarMarks = useSimilarArticles(articles)
+  // #29: entry to Today's Digest, once both models it needs are set up
+  const { settings: aiSettings } = useAi()
+  const digestReady = !!(aiSettings.enabled && aiSettings.downloadEnabled && aiSettings.d1Downloaded)
+  const renderDigestEntry = () => (digestReady ? (
+    <TouchableOpacity
+      style={[styles.digestEntry, { backgroundColor: theme.card, borderColor: theme.border }]}
+      onPress={() => navigation.navigate('Digest')}
+      accessibilityRole="button"
+    >
+      <Text style={styles.digestEntryText}>✨ Today's Digest</Text>
+      <Text style={[styles.digestEntryHint, { color: theme.textMuted }]}>Latest articles by topic ›</Text>
+    </TouchableOpacity>
+  ) : null)
+
   // #25: unread articles about the topics picked in AI Settings (d1 2B)
   const topicMatches = useTopicHighlights(articles)
 
@@ -536,6 +551,7 @@ export default function Home() {
         data={filteredArticles}
         renderItem={renderArticle}
         keyExtractor={(item) => item.id}
+        ListHeaderComponent={renderDigestEntry}
         contentContainerStyle={styles.listContent}
         refreshControl={
           <RefreshControl
@@ -727,6 +743,25 @@ const styles = StyleSheet.create({
   topicChipText: {
     fontSize: 11,
     fontWeight: '600',
+  },
+  digestEntry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginTop: 6,
+    marginBottom: 2,
+  },
+  digestEntryText: {
+    color: colors.primary,
+    fontSize: fontSize.middle,
+    fontWeight: '700',
+  },
+  digestEntryHint: {
+    fontSize: fontSize.small,
   },
   forYouChip: {
     marginLeft: 6,
