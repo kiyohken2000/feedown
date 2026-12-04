@@ -87,6 +87,7 @@ export const SEMIF_JUDGE_MODELS = [
     expectedBytes: 1_280_835_840, // ~1.28 GB
     minDeviceRamBytes: RAM_TIER.TIER_4GB, // Hy-MT2 Q4 (1.13GB) と同クラス
     sampling: JUDGE_SAMPLING,
+    runtime: 'semif',
   },
   {
     id: 'Qwen3.5-0.8B-Q4_K_M',
@@ -95,6 +96,7 @@ export const SEMIF_JUDGE_MODELS = [
     expectedBytes: 532_517_120, // ~533 MB
     minDeviceRamBytes: RAM_TIER.TIER_4GB,
     sampling: JUDGE_SAMPLING,
+    runtime: 'semif',
   },
   // 対照用の plain transformer。Qwen3.5 2B が 13 mini で全件同一 logits を
   // 返した (0.12.4 の hybrid 対応疑い) ので、p が本文ごとに変わるかの確認。
@@ -105,6 +107,7 @@ export const SEMIF_JUDGE_MODELS = [
     expectedBytes: 460_000_000, // ~460 MB
     minDeviceRamBytes: RAM_TIER.TIER_4GB,
     sampling: JUDGE_SAMPLING,
+    runtime: 'semif',
   },
   {
     id: 'gemma-3-1B-it-Q4_K_M',
@@ -113,5 +116,85 @@ export const SEMIF_JUDGE_MODELS = [
     expectedBytes: 806_000_000, // ~806 MB
     minDeviceRamBytes: RAM_TIER.TIER_4GB,
     sampling: JUDGE_SAMPLING,
+    runtime: 'semif',
   },
+]
+
+// ---- Bench-only candidates (docs/HANDOFF_TO_MAC.md) -------------------------
+// Downloaded from the Benchmark screen only; no feature uses them yet.
+//   runtime: how the benchmark drives the model
+//     'completion' — chat completion (summary / digest prompts)
+//     'semif'      — one-token A/B judge (./judge.js)
+//     'decide'     — ctx.decide() of a decision model (LFM d1)
+//     'rerank'     — NLI zero-shot via ctx.parallel.rerank() (bge-m3-zeroshot)
+//     'embedding'  — sentence embedding (bge-m3)
+
+// Model card: temperature 0.1, top_k 50, repeat penalty 1.1 for general use.
+// Needs llama.cpp b11960+ (llama.rn 0.13.0-rc.12+) for the lfm3 architecture.
+export const LFM3_SAMPLING = {
+  temperature: 0.1,
+  top_k: 50,
+  penalty_repeat: 1.1,
+}
+
+export const LFM3_1_7B_MODEL = {
+  id: 'LFM3-1.7B-Q4_K_M',
+  displayName: 'LFM3 1.7B Q4_K_M',
+  url: 'https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf',
+  expectedBytes: 1_099_627_808,
+  minDeviceRamBytes: RAM_TIER.TIER_4GB,
+  sampling: LFM3_SAMPLING,
+  runtime: 'completion',
+}
+
+// Decision models answer typed questions in one forward pass. A question is
+// read in one batch, so n_batch / n_ubatch must hold the whole state.
+export const D1_DECISION_MODELS = [
+  {
+    // No Q4 build is published; Q8_0 is the smallest
+    id: 'd1-omni-600M-Q8_0',
+    displayName: 'LFM d1-omni 600M Q8_0',
+    url: 'https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/resolve/main/d1-omni-600M-Q8_0.gguf',
+    expectedBytes: 407_207_584,
+    minDeviceRamBytes: RAM_TIER.TIER_4GB,
+    runtime: 'decide',
+  },
+  {
+    id: 'd1-2B-Q4_K_M',
+    displayName: 'LFM d1 2B Q4_K_M',
+    url: 'https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/main/d1-2B-Q4_K_M.gguf',
+    expectedBytes: 1_099_629_888,
+    minDeviceRamBytes: RAM_TIER.TIER_4GB,
+    runtime: 'decide',
+  },
+]
+
+// NLI cross-encoder, as used by Ember (kiyohken2000/5ch-browser-template)
+export const BGE_M3_ZEROSHOT_MODEL = {
+  id: 'bge-m3-zeroshot-v2.0-Q4_K_M',
+  displayName: 'bge-m3-zeroshot v2.0 Q4_K_M',
+  url: 'https://huggingface.co/votepurchase/bge-m3-zeroshot-v2.0-GGUF/resolve/main/bge-m3-zeroshot-v2.0-Q4_K_M.gguf',
+  expectedBytes: 438_373_760,
+  minDeviceRamBytes: RAM_TIER.TIER_4GB,
+  runtime: 'rerank',
+}
+
+// Embedding-only bge-m3 (1024 dims, CLS pooling). Not the zeroshot model.
+export const BGE_M3_EMBEDDING_MODEL = {
+  id: 'bge-m3-Q4_K_M',
+  displayName: 'bge-m3 (embedding) Q4_K_M',
+  url: 'https://huggingface.co/gpustack/bge-m3-GGUF/resolve/main/bge-m3-Q4_K_M.gguf',
+  expectedBytes: 437_778_496,
+  minDeviceRamBytes: RAM_TIER.TIER_4GB,
+  runtime: 'embedding',
+}
+
+// Everything the Benchmark screen downloads by itself (Hy-MT2 comes from
+// AI Settings instead)
+export const BENCH_ONLY_LLAMA_MODELS = [
+  LFM3_1_7B_MODEL,
+  ...D1_DECISION_MODELS,
+  BGE_M3_ZEROSHOT_MODEL,
+  ...SEMIF_JUDGE_MODELS,
+  BGE_M3_EMBEDDING_MODEL,
 ]

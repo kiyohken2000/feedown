@@ -15,5 +15,13 @@ export {
   toNativePath,
 } from './download'
 
-export { SEMIF_JUDGE_MODELS, JUDGE_SAMPLING } from './models'
+export {
+  SEMIF_JUDGE_MODELS,
+  JUDGE_SAMPLING,
+  LFM3_1_7B_MODEL,
+  D1_DECISION_MODELS,
+  BGE_M3_ZEROSHOT_MODEL,
+  BGE_M3_EMBEDDING_MODEL,
+  BENCH_ONLY_LLAMA_MODELS,
+} from './models'
 export { judge, prepareJudge, buildJudgeMessages, JUDGE_LABELS } from './judge'

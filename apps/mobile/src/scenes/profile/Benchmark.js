@@ -21,8 +21,11 @@ import {
   BENCHMARK_PROMPTS_TRANSLATION,
   evaluateResult,
   getBenchmarkModelById,
+  judgeSetsOf,
+  summarizeJudgeItems,
   useBenchmarkRunner,
 } from '../../ai/benchmark'
+import { DIGEST_PROMPTS } from '../../ai/llama/benchFixtures'
 import {
   getAllBenchmarkResults,
   saveBenchmarkResult,
@@ -30,7 +33,7 @@ import {
 } from '../../ai/benchmarkStorage'
 import { showToast, showErrorToast } from '../../utils/showToast'
 import {
-  SEMIF_JUDGE_MODELS,
+  BENCH_ONLY_LLAMA_MODELS,
   canRunOnDevice,
   getModelStatus as getLlamaModelStatus,
   downloadModel as downloadLlamaModel,
@@ -38,9 +41,8 @@ import {
 } from '../../ai/llama'
 
 // SemIf judge の bench は llama.rn 0.13.0-rc.8 で completion 中にネイティブ
-// クラッシュする (iPhone 13 mini, 2026-10-28)。どの機能も使っていないので #25
-// 着手まで隠す。DL 済みの judge モデルだけは削除できるよう一覧に残す。
-const SHOW_SEMIF_JUDGE = false
+// クラッシュした (iPhone 13 mini, 2026-10-28) ので一度隠した。0.13.0-rc.13 に
+// 上げて再び出す (docs/HANDOFF_TO_MAC.md)。
 
 function fmtMs(ms) {
   if (!ms || ms <= 0) return '—'
@@ -65,35 +67,49 @@ function fmtP(p) {
   return p.toFixed(2)
 }
 
-function fmtProbs(probs) {
-  if (!probs || probs.length === 0) return '(none)'
-  return probs.map((x) => `${JSON.stringify(x.tok_str)}:${x.prob.toFixed(3)}`).join(' ')
+function judgeItemLine(it) {
+  const mark = it.correct ? 'ok ' : 'NG '
+  const raw = it.raw ? ` ${JSON.stringify(it.raw)}` : ''
+  return `- ${mark}#${it.id} exp ${it.expected ? 'yes' : 'no'} p=${fmtP(it.p)} ${Math.round(it.ms)} ms${it.note ? ` [${it.note}]` : ''}${raw}`
 }
 
 function buildJudgeResultBlock(result, name) {
   const lines = []
   const j = result.judge ?? {}
   const verdict = evaluateResult(result, 'judge')
-  lines.push(`## ${name} [judge]`)
-  lines.push(`Rule: ${j.rule ?? ''}`)
+  lines.push(`## ${name} [judge${j.runtime ? `, ${j.runtime}` : ''}${j.decisionType ? ` ${j.decisionType}` : ''}]`)
   lines.push(`Verdict: ${verdict.label} — ${verdict.detail}`)
   lines.push(
     `Cold load: ${result.coldLoadMs > 0 ? fmtMs(result.coldLoadMs) : '(warm)'}`,
   )
   if (j.error) lines.push(`Error: ${j.error}`)
-  lines.push('')
-  for (const it of j.items ?? []) {
-    const mark = it.correct ? 'ok ' : 'NG '
-    const cache = it.cacheN != null ? ` cache ${it.cacheN}/${it.promptN}` : ''
-    lines.push(
-      `- ${mark}#${it.id} exp ${it.expected} got ${it.predicted ?? '?'} p=${fmtP(it.p)} (A ${it.pA.toFixed(3)} / B ${it.pB.toFixed(3)}) ${Math.round(it.ms)} ms${cache}${it.note ? ` [${it.note}]` : ''}`,
-    )
-  }
-  if (j.biasCheck) {
+  for (const set of judgeSetsOf(result)) {
+    const x = summarizeJudgeItems(set.items)
     lines.push('')
-    lines.push('Sampler check (#1, top-5 probs):')
-    for (const [key, v] of Object.entries(j.biasCheck)) {
-      lines.push(`- ${key}: p=${fmtP(v.p)} text=${JSON.stringify(v.text)} ${fmtProbs(v.probs)}`)
+    lines.push(
+      `### ${set.label}: ${x.correct}/${x.total} · missed ${x.missed} · false hits ${x.falseHits} · saturated ${x.saturated} · ${Math.round(x.avgMs)} ms/item`,
+    )
+    for (const it of set.items) lines.push(judgeItemLine(it))
+  }
+  return lines.join('\n')
+}
+
+function buildEmbedResultBlock(result, name) {
+  const lines = []
+  const e = result.embed ?? {}
+  const verdict = evaluateResult(result, 'embed')
+  lines.push(`## ${name} [embed]`)
+  lines.push(`Verdict: ${verdict.label} — ${verdict.detail}`)
+  lines.push(`Cold load: ${result.coldLoadMs > 0 ? fmtMs(result.coldLoadMs) : '(warm)'}`)
+  if (e.error) lines.push(`Error: ${e.error}`)
+  for (const v of e.variants ?? []) {
+    lines.push('')
+    lines.push(
+      `### ${v.key}: top ${v.k} hits ${v.hits} · related ranks ${v.relatedRanks.join(',')} · score ${v.min.toFixed(3)}–${v.max.toFixed(3)}`,
+    )
+    lines.push(`top: ${v.top.map((t) => `${t.id}${t.related ? '*' : ''}(${t.score.toFixed(3)})`).join(' ')}`)
+    if (v.hubs.length > 0) {
+      lines.push(`hubs: ${v.hubs.map((h) => `${h.id}${h.related ? '*' : ''} ${h.count}/${h.of}`).join(' ')}`)
     }
   }
   return lines.join('\n')
@@ -128,6 +144,7 @@ function buildResultBlock(result) {
   const name = model?.displayName ?? result.modelId
   const kind = model?.kind ?? 'summary'
   if (kind === 'judge') return buildJudgeResultBlock(result, name)
+  if (kind === 'embed') return buildEmbedResultBlock(result, name)
   const verdict = evaluateResult(result, kind)
   const prompts = result.prompts ?? []
   const avgRate =
@@ -147,10 +164,18 @@ function buildResultBlock(result) {
   lines.push(`Avg TTFT:  ${fmtMs(avgTtft)}`)
   lines.push(`Avg decode: ${fmtRate(avgRate)}`)
   lines.push('')
+  if (result.error) lines.push(`Error: ${result.error}`)
   for (const p of prompts) {
+    const tokens = p.promptTokens != null ? ` · ${p.promptTokens} prompt tok → ${p.predictedTokens} tok${p.stoppedAtLimit ? ' (hit limit)' : ''}` : ''
     lines.push(
-      `- ${p.label}: TTFT ${fmtMs(p.ttftMs)} · ${fmtRate(p.charsPerSec)} · ${p.chars} chars in ${fmtMs(p.totalMs)}`,
+      `- ${p.label}: TTFT ${fmtMs(p.ttftMs)} · ${fmtRate(p.charsPerSec)} · ${p.chars} chars in ${fmtMs(p.totalMs)}${tokens}`,
     )
+    if (p.output != null && kind === 'digest') {
+      if (p.expect) lines.push(`  expected: ${p.expect}`)
+      lines.push('```')
+      lines.push(p.output)
+      lines.push('```')
+    }
   }
   return lines.join('\n')
 }
@@ -193,13 +218,14 @@ export default function Benchmark() {
     [],
   )
 
-  // SemIf judge モデルは AI Settings に出さず、この画面から直接 DL する。
+  // bench 専用のモデル (LFM3 / 判定 / 埋め込み) は AI Settings に出さず、
+  // この画面から直接 DL する。
   // ディスク上の状態を見るだけで aiSettings には記録しない (bench 専用)。
   const [judgeStatus, setJudgeStatus] = useState({}) // { [id]: { downloaded, bytes } }
   const [judgeDl, setJudgeDl] = useState(null) // { id, percent } | null
   const refreshJudgeStatus = useCallback(async () => {
     const next = {}
-    for (const m of SEMIF_JUDGE_MODELS) {
+    for (const m of BENCH_ONLY_LLAMA_MODELS) {
       next[m.id] = await getLlamaModelStatus(m)
     }
     setJudgeStatus(next)
@@ -250,20 +276,18 @@ export default function Benchmark() {
     [refreshJudgeStatus],
   )
 
-  // ダウンロード済みのモデル一覧 (executorch + Hy-MT2 + judge)
+  // ダウンロード済みのモデル一覧 (executorch + Hy-MT2 + bench 専用)
   const downloadedIds = aiSettings.downloadedModelIds ?? []
   const benchmarkableModels = ALL_BENCHMARK_MODELS.filter((m) => {
-    if (m.kind === 'judge') return SHOW_SEMIF_JUDGE && judgeStatus[m.id]?.downloaded === true
-    if (m.backend === 'executorch') return downloadedIds.includes(m.id)
-    if (m.backend === 'llama.rn') return aiSettings.hyMt2Downloaded === true
+    if (m.backend === 'executorch') return downloadedIds.includes(m.baseId ?? m.id)
+    if (m.kind === 'translation') return aiSettings.hyMt2Downloaded === true
+    if (m.backend === 'llama.rn') return judgeStatus[m.llamaModel.id]?.downloaded === true
     return false
   })
 
   const isRunning = outerProgress !== null
 
-  const visibleJudgeModels = SHOW_SEMIF_JUDGE
-    ? SEMIF_JUDGE_MODELS
-    : SEMIF_JUDGE_MODELS.filter((m) => judgeStatus[m.id]?.downloaded)
+  const visibleJudgeModels = BENCH_ONLY_LLAMA_MODELS
 
   const toggleChecked = useCallback(
     (id) => {
@@ -406,12 +430,17 @@ export default function Benchmark() {
     if (phase === 'loading') return 'loading model…'
     if (phase === 'running' && progress) {
       if (outerProgress?.kind === 'judge') {
-        return `item ${progress.promptIdx + 1}/${progress.total}`
+        return `${progress.setId} · item ${progress.promptIdx + 1}/${progress.total}`
+      }
+      if (outerProgress?.kind === 'embed') {
+        return `embedding ${progress.promptIdx + 1}/${progress.total}`
       }
       const list =
         outerProgress?.kind === 'translation'
           ? BENCHMARK_PROMPTS_TRANSLATION
-          : BENCHMARK_PROMPTS_SUMMARY
+          : outerProgress?.kind === 'digest'
+            ? DIGEST_PROMPTS
+            : BENCHMARK_PROMPTS_SUMMARY
       const p = list[progress.promptIdx]
       return `prompt ${progress.promptIdx + 1}/${progress.total} — ${p?.label ?? ''}`
     }
@@ -648,7 +677,7 @@ export default function Benchmark() {
         {visibleJudgeModels.length > 0 && (
           <View style={styles.section}>
             <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>
-              SemIf judge models
+              Bench-only models
             </Text>
             <View style={[styles.card, { backgroundColor: theme.card }]}>
               {visibleJudgeModels.map((m) => {
@@ -701,9 +730,7 @@ export default function Benchmark() {
                 )
               })}
               <Text style={[styles.modelHint, { color: theme.textMuted }]}>
-                {SHOW_SEMIF_JUDGE
-                  ? 'Single-token classification bench (12 fixed Japanese items, rule: political insults). Downloads here only; these models are not used by any feature.'
-                  : 'The judge benchmark is currently disabled. These models are not used by any feature and can be deleted.'}
+                LFM3 (summary / digest), judge models (3 fixed Japanese sets: political insults, interest match, chat guard) and the embedding model. Downloads here only; no feature uses these models.
               </Text>
             </View>
           </View>
@@ -787,37 +814,59 @@ export default function Benchmark() {
                     <>
                       <View style={[styles.divider, { backgroundColor: theme.border }]} />
                       <Text style={[styles.promptLabel, { color: theme.textMuted }]}>
-                        Cold load {r.coldLoadMs > 0 ? fmtMs(r.coldLoadMs) : '(warm)'} · rule: {r.judge?.rule}
+                        Cold load {r.coldLoadMs > 0 ? fmtMs(r.coldLoadMs) : '(warm)'}
+                        {r.judge?.runtime ? ` · ${r.judge.runtime}` : ''}
+                        {r.judge?.decisionType ? ` (${r.judge.decisionType})` : ''}
                       </Text>
-                      {(r.judge?.items ?? []).map((it) => (
-                        <View key={it.id} style={styles.promptRow}>
-                          <Text
-                            style={[
-                              styles.promptMetric,
-                              { color: it.correct ? theme.text : colors.redSecondary },
-                            ]}
-                          >
-                            {it.correct ? '✓' : '✗'} #{it.id} exp {it.expected} · p={fmtP(it.p)} · {Math.round(it.ms)} ms
-                            {it.cacheN != null ? ` · cache ${it.cacheN}/${it.promptN}` : ''}
-                            {it.note ? ` · ${it.note}` : ''}
-                          </Text>
-                        </View>
-                      ))}
-                      {!!r.judge?.biasCheck && (
-                        <View style={styles.promptRow}>
-                          <Text style={[styles.promptLabel, { color: theme.textMuted }]}>
-                            Sampler check (#1)
-                          </Text>
-                          {Object.entries(r.judge.biasCheck).map(([key, v]) => (
-                            <Text key={key} style={[styles.promptMetric, { color: theme.text }]}>
-                              {key}: p={fmtP(v.p)} {fmtProbs(v.probs)}
+                      {judgeSetsOf(r).map((set) => {
+                        const x = summarizeJudgeItems(set.items)
+                        return (
+                          <View key={set.id} style={styles.promptRow}>
+                            <Text style={[styles.promptLabel, { color: theme.textMuted }]}>
+                              {set.label}: {x.correct}/{x.total} · missed {x.missed} · false hits {x.falseHits} · {Math.round(x.avgMs)} ms/item
                             </Text>
-                          ))}
-                        </View>
-                      )}
+                            {set.items.map((it) => (
+                              <Text
+                                key={it.id}
+                                style={[
+                                  styles.promptMetric,
+                                  { color: it.correct ? theme.text : colors.redSecondary },
+                                ]}
+                              >
+                                {it.correct ? '✓' : '✗'} #{it.id} exp {it.expected ? 'yes' : 'no'} · p={fmtP(it.p)} · {Math.round(it.ms)} ms
+                                {it.note ? ` · ${it.note}` : ''}
+                              </Text>
+                            ))}
+                          </View>
+                        )
+                      })}
                       {!!r.judge?.error && (
                         <Text style={[styles.promptMetric, { color: colors.redSecondary }]}>
                           {r.judge.error}
+                        </Text>
+                      )}
+                    </>
+                  ) : kind === 'embed' ? (
+                    <>
+                      <View style={[styles.divider, { backgroundColor: theme.border }]} />
+                      {(r.embed?.variants ?? []).map((v) => (
+                        <View key={v.key} style={styles.promptRow}>
+                          <Text style={[styles.promptLabel, { color: theme.textMuted }]}>
+                            {v.key}: top {v.k} hits {v.hits} · related ranks {v.relatedRanks.join(', ')}
+                          </Text>
+                          <Text style={[styles.promptMetric, { color: theme.text }]}>
+                            top {v.top.map((t) => `${t.id}${t.related ? '*' : ''}`).join(' ')} · score {v.min.toFixed(2)}–{v.max.toFixed(2)}
+                          </Text>
+                          {v.hubs.length > 0 && (
+                            <Text style={[styles.promptMetric, { color: theme.textMuted }]}>
+                              hubs {v.hubs.map((h) => `${h.id} ${h.count}/${h.of}`).join(' ')}
+                            </Text>
+                          )}
+                        </View>
+                      ))}
+                      {!!r.embed?.error && (
+                        <Text style={[styles.promptMetric, { color: colors.redSecondary }]}>
+                          {r.embed.error}
                         </Text>
                       )}
                     </>
@@ -868,8 +917,19 @@ export default function Benchmark() {
                           {p.chars} chars in {fmtMs(p.totalMs)}
                         </Text>
                       </View>
+                      {kind === 'digest' && p.output != null && (
+                        <Text style={[styles.promptMetric, { color: theme.text, marginTop: 4 }]} selectable>
+                          {p.expect ? `(expected: ${p.expect})\n` : ''}
+                          {p.output}
+                        </Text>
+                      )}
                     </View>
                   ))}
+                  {!!r.error && (
+                    <Text style={[styles.promptMetric, { color: colors.redSecondary }]}>
+                      {r.error}
+                    </Text>
+                  )}
                   </>
                   )}
                 </View>

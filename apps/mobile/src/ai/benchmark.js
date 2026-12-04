@@ -5,9 +5,23 @@ import {
   HY_MT2_TRANSLATION_MODEL,
   HY_MT2_SAMPLING,
   SEMIF_JUDGE_MODELS,
+  LFM3_1_7B_MODEL,
+  D1_DECISION_MODELS,
+  BGE_M3_ZEROSHOT_MODEL,
+  BGE_M3_EMBEDDING_MODEL,
 } from './llama/models'
-import { judge, prepareJudge, buildJudgeMessages } from './llama/judge'
+import { buildJudgeMessages } from './llama/judge'
 import { JUDGE_SYSTEM, JUDGE_RULE, JUDGE_FIXTURES } from './llama/judgeFixtures'
+import {
+  DIGEST_PROMPTS,
+  INTEREST_FIXTURES,
+  GUARD_FIXTURES,
+  FAVORITE_ARTICLES,
+  NEW_ARTICLES,
+  articleText,
+} from './llama/benchFixtures'
+import { classify, contextParamsFor, prepareClassifier } from './llama/classifiers'
+import { runEmbeddingVariants } from './llama/embedBench'
 
 // 固定プロンプト 3 本 (summary 系モデル用)。reproducibility 優先で英語のみ、
 // トークナイザ依存の言語差を排除する。
@@ -86,20 +100,57 @@ const EXECUTORCH_GENERATION_CONFIG = {
 // Benchmark 対象モデル一覧 (canonical)。Benchmark 画面はこのリストから
 // ダウンロード済みのものだけを表示する。
 //   backend: 'executorch' | 'llama.rn'
-//   kind:    'summary'    | 'translation' | 'judge'  — verdict 閾値の切替に使う
+//   kind:    'summary' | 'digest' | 'translation' | 'judge' | 'embed'
+//            — 流すプロンプトと verdict の切替に使う
 //
-// judge = SemIf 方式の意味分類 (src/ai/llama/judge.js)。summary/translation
-// と違い生成速度ではなく「12 件の正解数と確率の分布 (飽和していないか)」を
-// 見る。モデルは Benchmark 画面からだけ DL する (AI Settings には出さない)。
+// digest = 記事 30 件を渡す長い入力 (今日のまとめと、一覧からの検索)。
+// LFM3 (llama.rn) と executorch のモデルで同じ入力を比べる。1 つのモデルを
+// summary と digest の 2 行で出すので、行の id は `${model.id}#digest`、
+// モデル自体の id は baseId に持つ。
+// judge = 「当てはまるか」の判定 (src/ai/llama/classifiers.js)。生成速度では
+// なく正解数と確率の分布を見る。embed = 埋め込みでお気に入りに近い新着を
+// 並べる。judge / embed と LFM3 は Benchmark 画面からだけ DL する。
+const digestRow = (row) => ({
+  ...row,
+  id: `${row.id}#digest`,
+  baseId: row.id,
+  displayName: `${row.displayName} — digest`,
+  notes: 'Daily digest and article search over 30 articles (Japanese)',
+  kind: 'digest',
+})
+
+const judgeRow = (m, notes) => ({
+  id: m.id,
+  displayName: m.displayName,
+  notes: `${notes} (${(m.expectedBytes / 1024 ** 3).toFixed(2)} GB)`,
+  llamaModel: m,
+  backend: 'llama.rn',
+  kind: 'judge',
+})
+
+const executorchRows = FEEDOWN_LLM_MODELS.map((m) => ({
+  id: m.id,
+  displayName: m.displayName,
+  notes: m.notes,
+  executorchModel: m.executorchModel,
+  backend: 'executorch',
+  kind: 'summary',
+}))
+
+const lfm3Row = {
+  id: LFM3_1_7B_MODEL.id,
+  displayName: LFM3_1_7B_MODEL.displayName,
+  notes: 'General LLM candidate on llama.rn (1.02 GB)',
+  llamaModel: LFM3_1_7B_MODEL,
+  backend: 'llama.rn',
+  kind: 'summary',
+}
+
 export const ALL_BENCHMARK_MODELS = [
-  ...FEEDOWN_LLM_MODELS.map((m) => ({
-    id: m.id,
-    displayName: m.displayName,
-    notes: m.notes,
-    executorchModel: m.executorchModel,
-    backend: 'executorch',
-    kind: 'summary',
-  })),
+  ...executorchRows,
+  lfm3Row,
+  ...executorchRows.map(digestRow),
+  digestRow(lfm3Row),
   {
     id: HY_MT2_TRANSLATION_MODEL.id,
     displayName: HY_MT2_TRANSLATION_MODEL.displayName,
@@ -108,14 +159,17 @@ export const ALL_BENCHMARK_MODELS = [
     backend: 'llama.rn',
     kind: 'translation',
   },
-  ...SEMIF_JUDGE_MODELS.map((m) => ({
-    id: m.id,
-    displayName: m.displayName,
-    notes: `SemIf judge bench (${(m.expectedBytes / 1024 ** 3).toFixed(2)} GB)`,
-    llamaModel: m,
+  ...D1_DECISION_MODELS.map((m) => judgeRow(m, 'Decision model, decide()')),
+  judgeRow(BGE_M3_ZEROSHOT_MODEL, 'NLI zero-shot, rerank()'),
+  ...SEMIF_JUDGE_MODELS.map((m) => judgeRow(m, 'SemIf one-token judge')),
+  {
+    id: BGE_M3_EMBEDDING_MODEL.id,
+    displayName: BGE_M3_EMBEDDING_MODEL.displayName,
+    notes: 'Favorites → similar new articles (0.41 GB)',
+    llamaModel: BGE_M3_EMBEDDING_MODEL,
     backend: 'llama.rn',
-    kind: 'judge',
-  })),
+    kind: 'embed',
+  },
 ]
 
 export function getBenchmarkModelById(id) {
@@ -149,6 +203,8 @@ function now() {
 // 必要に応じて将来 calibration し直す。
 export function evaluateResult(result, kind = 'summary') {
   if (kind === 'judge') return evaluateJudgeResult(result)
+  if (kind === 'embed') return evaluateEmbedResult(result)
+  if (kind === 'digest') return evaluateDigestResult(result)
   const prompts = result?.prompts ?? []
   if (prompts.length === 0) {
     return { tier: 'unknown', label: 'No data', detail: '' }
@@ -232,57 +288,115 @@ export function evaluateResult(result, kind = 'summary') {
 // 「該当 0.97–0.99 / 非該当 0.01–0.24 / 境界 0.45–0.54」が使える分布、
 // 「全件 0 か 1」が飽和 (閾値が効かない)、「ほぼ全件該当」が yes バイアス。
 // 飽和判定は p が 0.02–0.98 の外にある件数で見る。
-function evaluateJudgeResult(result) {
-  const items = result?.judge?.items ?? []
-  if (items.length === 0) {
-    return { tier: 'unknown', label: 'No data', detail: '' }
-  }
+// items: [{ expected: boolean, p, ms }]
+export function summarizeJudgeItems(items) {
   const total = items.length
-  const correct = items.filter((it) => it.correct).length
   const valid = items.filter((it) => Number.isFinite(it.p))
-  const saturated = valid.filter((it) => it.p <= 0.02 || it.p >= 0.98).length
-  const predictedA = valid.filter((it) => it.p >= 0.5).length
-  const avgMs = items.reduce((s, it) => s + (it.ms ?? 0), 0) / total
-  const base = `${correct}/${total} correct · ${Math.round(avgMs)} ms/item`
+  const correct = items.filter((it) => it.correct).length
+  return {
+    total,
+    correct,
+    invalid: total - valid.length,
+    saturated: valid.filter((it) => it.p <= 0.02 || it.p >= 0.98).length,
+    predictedYes: valid.filter((it) => it.p >= 0.5).length,
+    // 該当なのに外した数。ガードでは「書いてあるのに無いと言う」誤り
+    missed: items.filter((it) => it.expected && it.p < 0.5).length,
+    falseHits: items.filter((it) => !it.expected && it.p >= 0.5).length,
+    avgMs: total > 0 ? items.reduce((s, it) => s + (it.ms ?? 0), 0) / total : 0,
+  }
+}
 
-  if (valid.length < total) {
+// 旧形式 (judge.items、expected は 'A' / 'B') の保存結果も 1 セットとして読む
+export function judgeSetsOf(result) {
+  const j = result?.judge ?? {}
+  if (Array.isArray(j.sets)) return j.sets
+  if (Array.isArray(j.items)) {
+    return [
+      {
+        id: 'politics',
+        label: 'SemIf (political insults)',
+        items: j.items.map((it) => ({ ...it, expected: it.expected === 'A' })),
+      },
+    ]
+  }
+  return []
+}
+
+function evaluateJudgeResult(result) {
+  const sets = judgeSetsOf(result)
+  const all = sets.flatMap((s) => s.items)
+  if (all.length === 0) {
     return {
-      tier: 'poor',
-      label: `✗ ${base}`,
-      detail: `${total - valid.length} item(s) returned no label probability — check tok_str matching / n_probs.`,
+      tier: 'unknown',
+      label: result?.judge?.error ? '✗ Failed' : 'No data',
+      detail: result?.judge?.error ?? '',
     }
   }
-  if (correct <= total * 0.6) {
+  const sum = summarizeJudgeItems(all)
+  const perSet = sets
+    .map((s) => {
+      const x = summarizeJudgeItems(s.items)
+      return `${s.id} ${x.correct}/${x.total}`
+    })
+    .join(' · ')
+  const label = `${perSet} · ${Math.round(sum.avgMs)} ms/item`
+
+  if (sum.invalid > 0) {
+    return {
+      tier: 'poor',
+      label: `✗ ${label}`,
+      detail: `${sum.invalid} item(s) returned no probability.`,
+    }
+  }
+  const rate = sum.correct / sum.total
+  if (rate <= 0.6) {
     const bias =
-      predictedA >= total * 0.8
+      sum.predictedYes >= sum.total * 0.8
         ? ' Almost everything judged as matching (yes bias).'
         : ''
-    return {
-      tier: 'poor',
-      label: `✗ ${base}`,
-      detail: `Accuracy too low for a filter.${bias}`,
-    }
+    return { tier: 'poor', label: `✗ ${label}`, detail: `Accuracy too low for a filter.${bias}` }
   }
-  if (saturated >= total - 1) {
+  const spread = `${sum.saturated}/${sum.total} saturated, ${sum.missed} missed, ${sum.falseHits} false hits`
+  if (sum.saturated >= sum.total - 1) {
     return {
       tier: 'slow',
-      label: `△ ${base}`,
-      detail:
-        'Probabilities saturate at 0/1 — accuracy OK but a confidence threshold cannot separate borderline cases.',
-    }
-  }
-  if (correct >= total - 1) {
-    return {
-      tier: 'snappy',
-      label: `✓ ${base}`,
-      detail: `Usable distribution (${saturated}/${total} saturated). Pick a threshold from the per-item p values.`,
+      label: `△ ${label}`,
+      detail: `Probabilities saturate at 0/1 — a threshold cannot separate borderline cases (${spread}).`,
     }
   }
   return {
-    tier: 'good',
-    label: `✓ ${base}`,
-    detail: `Probabilities are spread (${saturated}/${total} saturated); accuracy is moderate.`,
+    tier: rate >= 0.9 ? 'snappy' : 'good',
+    label: `✓ ${label}`,
+    detail: `${spread}. Pick a threshold from the per-item p values.`,
   }
+}
+
+// embed: 上位 k 件 (新着 50 件の 10%) に正解が何件入ったか
+function evaluateEmbedResult(result) {
+  const e = result?.embed
+  const variants = e?.variants ?? []
+  if (variants.length === 0) {
+    return { tier: 'unknown', label: e?.error ? '✗ Failed' : 'No data', detail: e?.error ?? '' }
+  }
+  const best = variants.reduce((a, b) => (b.hits > a.hits ? b : a))
+  const label = variants.map((v) => `${v.key} ${v.hits}/${v.k}`).join(' · ')
+  return {
+    tier: best.precision >= 0.8 ? 'snappy' : best.precision >= 0.6 ? 'good' : 'poor',
+    label: `${best.precision >= 0.6 ? '✓' : '✗'} ${label}`,
+    detail: `Top ${best.k} of ${e.newCount} new articles; ${Math.round(e.msPerItem)} ms per embedding, ${e.dims} dims.`,
+  }
+}
+
+// digest: 品質は出力を読んで判断する。ここでは速さだけ並べる
+function evaluateDigestResult(result) {
+  const prompts = result?.prompts ?? []
+  if (prompts.length === 0) {
+    return { tier: 'unknown', label: result?.error ? '✗ Failed' : 'No data', detail: result?.error ?? '' }
+  }
+  const label = prompts
+    .map((p) => `${p.promptId}: TTFT ${(p.ttftMs / 1000).toFixed(1)}s / total ${(p.totalMs / 1000).toFixed(1)}s`)
+    .join(' · ')
+  return { tier: 'unknown', label, detail: 'Read the outputs below for quality.' }
 }
 
 // ---- Runner ----------------------------------------------------------------
@@ -308,7 +422,10 @@ export function useBenchmarkRunner() {
     if (s.firstTokenAt === null && len > 0) {
       s.firstTokenAt = now()
     }
-    if (len > 0) s.lastLength = len
+    if (len > 0) {
+      s.lastLength = len
+      s.lastText = llm.response
+    }
   }, [llm.response])
 
   // executorch: 生成完了検知
@@ -341,7 +458,11 @@ export function useBenchmarkRunner() {
       setProgress(null)
 
       let coldLoadMs = 0
-      const needsSwap = selectedModel?.id !== targetModel.id
+      // digest 行は同じモデルの別の行 (id に #digest が付く)
+      const modelId = targetModel.baseId ?? targetModel.id
+      const prompts =
+        targetModel.kind === 'digest' ? DIGEST_PROMPTS : BENCHMARK_PROMPTS_SUMMARY
+      const needsSwap = selectedModel?.id !== modelId
       const needsLoad = !llm.isReady
 
       if (needsSwap || needsLoad) {
@@ -353,7 +474,7 @@ export function useBenchmarkRunner() {
           }
         })
         await updateSettings({
-          selectedModelId: targetModel.id,
+          selectedModelId: modelId,
           downloadEnabled: true,
         })
         coldLoadMs = await coldPromise
@@ -374,10 +495,10 @@ export function useBenchmarkRunner() {
 
       setPhase('running')
       const promptResults = []
-      for (let i = 0; i < BENCHMARK_PROMPTS_SUMMARY.length; i++) {
+      for (let i = 0; i < prompts.length; i++) {
         if (cancelRef.current) break
-        setProgress({ promptIdx: i, total: BENCHMARK_PROMPTS_SUMMARY.length })
-        const prompt = BENCHMARK_PROMPTS_SUMMARY[i]
+        setProgress({ promptIdx: i, total: prompts.length })
+        const prompt = prompts[i]
 
         const runPromise = new Promise((resolve) => {
           stateRef.current = {
@@ -386,6 +507,7 @@ export function useBenchmarkRunner() {
             startedAt: now(),
             firstTokenAt: null,
             lastLength: 0,
+            lastText: '',
             resolveRun: () => {
               const s = stateRef.current
               if (!s) return resolve(null)
@@ -405,6 +527,10 @@ export function useBenchmarkRunner() {
                 decodeMs,
                 chars,
                 charsPerSec: decodeMs > 0 ? chars / (decodeMs / 1000) : 0,
+                // digest は出力を読んで質を見る
+                ...(targetModel.kind === 'digest'
+                  ? { output: s.lastText, expect: prompt.expect ?? null }
+                  : {}),
               })
             },
           }
@@ -450,7 +576,8 @@ export function useBenchmarkRunner() {
 
   // llama.rn backend 用の benchmark。runWithLlamaRn の onSession 内で全
   // プロンプトを逐次実行し、ctx.completion の partial callback で TTFT を
-  // 測る。
+  // 測る。translation は Hy-MT2 の翻訳プロンプト、summary / digest は
+  // executorch と同じプロンプトをそのまま user ターンに入れる。
   const runLlamaRnBenchmark = useCallback(
     async (targetModel) => {
       setPhase('loading')
@@ -458,43 +585,53 @@ export function useBenchmarkRunner() {
 
       const overallStart = now()
       let coldLoadMs = 0
+      let error = null
       const promptResults = []
       const llamaModel = targetModel.llamaModel ?? HY_MT2_TRANSLATION_MODEL
       const sampling = llamaModel.sampling ?? HY_MT2_SAMPLING
+      const kind = targetModel.kind
+      const prompts =
+        kind === 'translation'
+          ? BENCHMARK_PROMPTS_TRANSLATION
+          : kind === 'digest'
+            ? DIGEST_PROMPTS
+            : BENCHMARK_PROMPTS_SUMMARY
+      const toMessage = (prompt) =>
+        kind === 'translation' ? buildHyMt2PromptText(prompt.text) : prompt.text
+      await flushLog(`[benchmark] loading ${llamaModel.id} (${kind})`)
 
       try {
         await runWithLlamaRn({
           model: llamaModel,
-          contextParams: { n_ctx: 4096 },
+          // digest は記事 30 件 (~2,000 字) + 出力。長い入力を確かめるため広めに取る
+          contextParams: { n_ctx: kind === 'digest' ? 8192 : 4096 },
           onSession: async (ctx) => {
             // cold load は runWithLlamaRn 内部の 400ms swap + initLlama 込み
             coldLoadMs = now() - overallStart
+            await flushLog(`[benchmark] ctx ready in ${Math.round(coldLoadMs)} ms · ${ctx.model?.desc ?? ''}`)
             if (cancelRef.current) return
             setPhase('running')
 
-            for (let i = 0; i < BENCHMARK_PROMPTS_TRANSLATION.length; i++) {
+            for (let i = 0; i < prompts.length; i++) {
               if (cancelRef.current) break
-              setProgress({
-                promptIdx: i,
-                total: BENCHMARK_PROMPTS_TRANSLATION.length,
-              })
-              const prompt = BENCHMARK_PROMPTS_TRANSLATION[i]
+              setProgress({ promptIdx: i, total: prompts.length })
+              const prompt = prompts[i]
               const start = now()
               let firstTokenAt = null
 
               const completion = await ctx.completion(
                 {
-                  messages: [
-                    { role: 'user', content: buildHyMt2PromptText(prompt.text) },
-                  ],
+                  messages: [{ role: 'user', content: toMessage(prompt) }],
                   // 入力長 ~ 出力長 を想定、固定上限。短すぎると途中で切れ
                   // て decode rate が過大評価される。
-                  n_predict: 1024,
+                  n_predict: prompt.maxTokens ?? 1024,
                   temperature: sampling.temperature,
                   top_p: sampling.top_p,
                   top_k: sampling.top_k,
                   penalty_repeat: sampling.penalty_repeat,
-                  stop: ['</s>', '<|endoftext|>', '<end_of_turn>', '<|eos|>'],
+                  enable_thinking: false,
+                  // <|im_end|> は LFM 系の終了トークン
+                  stop: ['</s>', '<|endoftext|>', '<end_of_turn>', '<|eos|>', '<|im_end|>'],
                 },
                 () => {
                   if (firstTokenAt === null) firstTokenAt = now()
@@ -507,6 +644,10 @@ export function useBenchmarkRunner() {
               const totalMs = ended - start
               const decodeMs = Math.max(0, totalMs - ttftMs)
               const chars = text.length
+              const t = completion?.timings ?? {}
+              await flushLog(
+                `[benchmark] ${prompt.id}: prompt ${t.prompt_n ?? '?'} tok, predicted ${t.predicted_n ?? '?'} tok, stopped ${completion?.stopped_eos ? 'eos' : completion?.stopped_word ? `word ${JSON.stringify(completion.stopping_word)}` : completion?.stopped_limit ? 'limit' : '?'}\n${text}`,
+              )
 
               // cancel 中に終わった prompt の結果も部分計測としては
               // 有効だが、次イテレーションの先頭 cancelRef チェックで抜ける
@@ -518,13 +659,18 @@ export function useBenchmarkRunner() {
                 decodeMs,
                 chars,
                 charsPerSec: decodeMs > 0 ? chars / (decodeMs / 1000) : 0,
+                promptTokens: t.prompt_n ?? null,
+                predictedTokens: t.predicted_n ?? null,
+                stoppedAtLimit: !!completion?.stopped_limit,
+                ...(kind === 'translation' ? {} : { output: text, expect: prompt.expect ?? null }),
               })
             }
             return promptResults
           },
         })
       } catch (err) {
-        console.warn('[benchmark] llama.rn run failed:', err?.message ?? err)
+        error = err?.message ?? String(err)
+        console.warn('[benchmark] llama.rn run failed:', error)
       }
 
       const cancelled = cancelRef.current
@@ -534,6 +680,7 @@ export function useBenchmarkRunner() {
         modelId: targetModel.id,
         coldLoadMs,
         prompts: promptResults,
+        error,
         runAt: Date.now(),
         cancelled,
       }
@@ -541,12 +688,12 @@ export function useBenchmarkRunner() {
     [runWithLlamaRn],
   )
 
-  // SemIf judge benchmark。12 件を grammar + 切り捨て無しサンプラで判定し、
-  // P(A) と期待ラベルを突き合わせる。1 件目だけ追加で「grammar 無し」
-  // 「grammar 無し + llama.cpp 既定の切り捨て」を回して top-5 probs を並べる
-  // — n_probs がサンプラ適用後の値であること (llama.rn Issue の根拠、
-  // handoff §6-2) の実機確認用。logit_bias は llama.rn 側のバグで使えない
-  // (src/ai/llama/judge.js 冒頭)。
+  // 「当てはまるか」の判定ベンチ。同じフィクスチャを semif / decide / rerank
+  // の各方式で流し、正解数・1 件あたりの時間・確率の広がりを比べる
+  // (docs/HANDOFF_TO_MAC.md 手順 6・9)。
+  //   politics — 既存の SemIf 12 件 (5ch の書き込み、政治の罵倒)
+  //   interest — 関心 (ローカルLLM / 宇宙開発) に記事が当てはまるか 20 件
+  //   guard    — 質問の答えが記事に書かれているか 20 件 (記事チャットのガード)
   const runJudgeBenchmark = useCallback(
     async (targetModel) => {
       setPhase('loading')
@@ -554,93 +701,65 @@ export function useBenchmarkRunner() {
 
       const overallStart = now()
       let coldLoadMs = 0
-      const items = []
-      let biasCheck = null
       let error = null
+      let decisionType = null
       const llamaModel = targetModel.llamaModel
-      console.log(`[judge] loading ${llamaModel.id}`)
+      const sets = [
+        {
+          id: 'politics',
+          label: 'SemIf (political insults)',
+          fixtures: JUDGE_FIXTURES.map((fx) => ({
+            id: fx.id,
+            premise: fx.body,
+            hypothesis: 'この書き込みは、政治の話題で他人を罵倒している。',
+            question: 'この書き込みは、政治の話題で他人を罵倒していますか？',
+            // semif は従来のプロンプトのまま (過去の結果と比べるため)
+            messages: buildJudgeMessages({ system: JUDGE_SYSTEM, rule: JUDGE_RULE, body: fx.body }),
+            expected: fx.expected === 'A',
+            note: fx.note ?? null,
+          })),
+        },
+        { id: 'interest', label: 'Interest match', fixtures: INTEREST_FIXTURES },
+        { id: 'guard', label: 'Chat guard (answer in article?)', fixtures: GUARD_FIXTURES },
+      ]
+      const resultSets = []
+      await flushLog(`[judge] loading ${llamaModel.id} (${llamaModel.runtime})`)
 
       try {
         await runWithLlamaRn({
           model: llamaModel,
-          // prompt は ~200 トークン。4096 は無駄なので小さく取り RAM を節約
-          contextParams: { n_ctx: 1024 },
+          contextParams: contextParamsFor(llamaModel),
           onSession: async (ctx) => {
             coldLoadMs = now() - overallStart
-            await flushLog(`[judge] ctx ready in ${Math.round(coldLoadMs)} ms`)
+            await flushLog(`[judge] ctx ready in ${Math.round(coldLoadMs)} ms · ${ctx.model?.desc ?? ''}`)
             if (cancelRef.current) return
+            const info = await prepareClassifier(ctx, llamaModel)
+            decisionType = info.decisionType ?? null
+            if (decisionType) await flushLog(`[judge] decision type ${decisionType}`)
             setPhase('running')
-            const ids = await prepareJudge(ctx)
-            await flushLog('[judge] label ids ' + JSON.stringify(ids))
-            // 実際にモデルへ渡る prompt (chat template 適用後) を 1 回だけ確認
-            try {
-              const formatted = await ctx.getFormattedChat(
-                buildJudgeMessages({
-                  system: JUDGE_SYSTEM,
-                  rule: JUDGE_RULE,
-                  body: JUDGE_FIXTURES[0].body,
-                }),
-                undefined,
-                { enable_thinking: false },
-              )
-              const promptText =
-                typeof formatted === 'string' ? formatted : formatted?.prompt
-              await flushLog('[judge] formatted prompt (#1):' + '\n' + promptText)
-            } catch (e) {
-              await flushLog('[judge] getFormattedChat failed: ' + (e?.message ?? e))
-            }
 
-            for (let i = 0; i < JUDGE_FIXTURES.length; i++) {
-              if (cancelRef.current) break
-              setProgress({ promptIdx: i, total: JUDGE_FIXTURES.length })
-              const fx = JUDGE_FIXTURES[i]
-              await flushLog(`[judge] item #${fx.id} start`)
-              const r = await judge(ctx, {
-                system: JUDGE_SYSTEM,
-                rule: JUDGE_RULE,
-                body: fx.body,
-              })
-              console.log(
-                `[judge] item #${fx.id} p=${r.p} text=${JSON.stringify(r.text)} ${Math.round(r.ms)} ms cache ${r.cacheN}/${r.promptN}`,
-              )
-              const predicted = Number.isFinite(r.p)
-                ? r.p >= 0.5
-                  ? 'A'
-                  : 'B'
-                : null
-              items.push({
-                id: fx.id,
-                expected: fx.expected,
-                note: fx.note ?? null,
-                predicted,
-                correct: predicted === fx.expected,
-                ...r,
-              })
-            }
-
-            if (cancelRef.current) return
-            const fx = JUDGE_FIXTURES[0]
-            const variants = [
-              { key: 'grammar', withGrammar: true },
-              { key: 'plain', withGrammar: false },
-              { key: 'plain+default-sampler', withGrammar: false, sampling: {} },
-            ]
-            biasCheck = {}
-            for (const v of variants) {
-              if (cancelRef.current) break
-              await flushLog(`[judge] sampler check: ${v.key}`)
-              const r = await judge(ctx, {
-                system: JUDGE_SYSTEM,
-                rule: JUDGE_RULE,
-                body: fx.body,
-                withGrammar: v.withGrammar,
-                ...(v.sampling ? { sampling: v.sampling } : {}),
-              })
-              biasCheck[v.key] = {
-                p: r.p,
-                text: r.text,
-                probs: r.probs,
-                cacheN: r.cacheN,
+            for (const set of sets) {
+              const items = []
+              resultSets.push({ id: set.id, label: set.label, items })
+              for (let i = 0; i < set.fixtures.length; i++) {
+                if (cancelRef.current) return
+                setProgress({ promptIdx: i, total: set.fixtures.length, setId: set.id })
+                const fx = set.fixtures[i]
+                await flushLog(`[judge] ${set.id} #${fx.id} start`)
+                const r = await classify(ctx, llamaModel, fx)
+                const correct = Number.isFinite(r.p) && (r.p >= 0.5) === fx.expected
+                console.log(
+                  `[judge] ${set.id} #${fx.id} exp ${fx.expected ? 'yes' : 'no'} p=${r.p} ${Math.round(r.ms)} ms ${JSON.stringify(r.raw)}`,
+                )
+                items.push({
+                  id: fx.id,
+                  expected: fx.expected,
+                  note: fx.note ?? null,
+                  p: r.p,
+                  ms: r.ms,
+                  correct,
+                  raw: r.raw,
+                })
               }
             }
           },
@@ -657,7 +776,74 @@ export function useBenchmarkRunner() {
         modelId: targetModel.id,
         coldLoadMs,
         prompts: [],
-        judge: { rule: JUDGE_RULE, items, biasCheck, error },
+        judge: { runtime: llamaModel.runtime, decisionType, sets: resultSets, error },
+        runAt: Date.now(),
+        cancelled,
+      }
+    },
+    [runWithLlamaRn],
+  )
+
+  // 埋め込みベンチ (手順 7)。お気に入り 10 件と新着 50 件を埋め込み、
+  // 新着をお気に入りとの近さで並べて、上位 10% に正解が何件入るかを見る。
+  const runEmbedBenchmark = useCallback(
+    async (targetModel) => {
+      setPhase('loading')
+      setProgress(null)
+
+      const overallStart = now()
+      let coldLoadMs = 0
+      let embed = null
+      let error = null
+      const llamaModel = targetModel.llamaModel
+      const texts = [...FAVORITE_ARTICLES, ...NEW_ARTICLES].map(articleText)
+      await flushLog(`[embed] loading ${llamaModel.id}`)
+
+      try {
+        await runWithLlamaRn({
+          model: llamaModel,
+          contextParams: contextParamsFor(llamaModel),
+          onSession: async (ctx) => {
+            coldLoadMs = now() - overallStart
+            await flushLog(`[embed] ctx ready in ${Math.round(coldLoadMs)} ms · ${ctx.model?.desc ?? ''}`)
+            if (cancelRef.current) return
+            setPhase('running')
+            const vecs = []
+            let totalMs = 0
+            for (let i = 0; i < texts.length; i++) {
+              if (cancelRef.current) return
+              setProgress({ promptIdx: i, total: texts.length })
+              const start = now()
+              const { embedding } = await ctx.embedding(texts[i])
+              totalMs += now() - start
+              vecs.push(embedding)
+            }
+            const favVecs = vecs.slice(0, FAVORITE_ARTICLES.length)
+            const newVecs = vecs.slice(FAVORITE_ARTICLES.length)
+            // 上位 10% = 新着 50 件中 5 件
+            const k = Math.max(1, Math.round(NEW_ARTICLES.length * 0.1))
+            embed = {
+              dims: vecs[0]?.length ?? 0,
+              msPerItem: totalMs / texts.length,
+              newCount: NEW_ARTICLES.length,
+              variants: runEmbeddingVariants(NEW_ARTICLES, favVecs, newVecs, k),
+            }
+            await flushLog('[embed] ' + JSON.stringify(embed))
+          },
+        })
+      } catch (err) {
+        error = err?.message ?? String(err)
+        console.warn('[benchmark] embed run failed:', error)
+      }
+
+      const cancelled = cancelRef.current
+      setPhase(cancelled ? 'cancelled' : 'done')
+      setProgress(null)
+      return {
+        modelId: targetModel.id,
+        coldLoadMs,
+        prompts: [],
+        embed: embed ?? { error, variants: [] },
         runAt: Date.now(),
         cancelled,
       }
@@ -672,6 +858,9 @@ export function useBenchmarkRunner() {
         if (targetModel.kind === 'judge') {
           return await runJudgeBenchmark(targetModel)
         }
+        if (targetModel.kind === 'embed') {
+          return await runEmbedBenchmark(targetModel)
+        }
         if (targetModel.backend === 'llama.rn') {
           return await runLlamaRnBenchmark(targetModel)
         }
@@ -684,7 +873,7 @@ export function useBenchmarkRunner() {
         return null
       }
     },
-    [runExecutorchBenchmark, runLlamaRnBenchmark, runJudgeBenchmark],
+    [runExecutorchBenchmark, runLlamaRnBenchmark, runJudgeBenchmark, runEmbedBenchmark],
   )
 
   const reset = useCallback(() => {

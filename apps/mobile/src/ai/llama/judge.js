@@ -80,12 +80,15 @@ export function buildJudgeMessages({ system, rule, body }) {
 //   promptN / cacheN  prefill したトークン数 / KV cache から再利用した数
 // sampling: JUDGE_FULL_DIST (既定) か、比較用に llama.cpp 既定の切り捨て
 // ({} を渡す) を選べる
+// messages: 組み立て済みのプロンプト (FeedOwn 向けフィクスチャ用)。渡すと
+// system / rule / body は使わない
 export async function judge(
   ctx,
   {
     system,
     rule,
     body,
+    messages,
     withGrammar = true,
     sampling = JUDGE_FULL_DIST,
     nProbs = 20,
@@ -93,7 +96,7 @@ export async function judge(
 ) {
   await prepareJudge(ctx)
   const params = {
-    messages: buildJudgeMessages({ system, rule, body }),
+    messages: messages ?? buildJudgeMessages({ system, rule, body }),
     n_predict: 1,
     temperature: 1,
     n_probs: nProbs,
