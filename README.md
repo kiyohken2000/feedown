@@ -14,6 +14,12 @@ English | [日本語](README.ja.md)
 - 🔄 **Real-time**: Instant updates via Supabase Realtime
 - 🌐 **Offline-first**: Read articles without internet
 - 🤖 **On-device AI** (Mobile): Article summaries, multi-perspective takes, signal separation, chat, summary read-aloud (TTS), and translation — all run locally on your phone via llama.rn / ExecuTorch. Nothing is sent to a cloud AI service.
+  - **Today's Digest**: the latest articles sorted into topics, each topic summarized in a few lines
+  - **Topic highlights**: pick up to three topics (or ones the AI suggests from your feeds) and matching articles get a chip
+  - **For you**: new articles close to your favorites get a mark
+  - **Chat answer check** (optional): the chat says so when the answer is not in the article, instead of making one up
+  - **Model Benchmark**: see how fast each downloaded model runs on your phone
+- 🕒 **Read later** (Mobile): mark an article read but keep it in the Later tab until you open it or it expires
 - 🔔 **Background refresh** (Mobile): Feeds refresh in the background, with an optional local notification when new articles reach a threshold you set.
 - 🎨 **Modern UI**: Clean and responsive design with dark mode
 
