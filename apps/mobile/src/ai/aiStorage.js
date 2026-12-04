@@ -31,6 +31,13 @@ export const DEFAULT_AI_SETTINGS = {
   // Opt-in, needs a 0.44 GB download.
   similarEnabled: false,
   similarDownloaded: false,
+  // d1 2B decision model (llama.rn, 1.1 GB): #25 topic highlights and the
+  // #30 chat guard. Downloaded when either is turned on.
+  d1Downloaded: false,
+  // Topic keys from ai/decision/topics.js (at most 3); empty = off
+  highlightTopics: [],
+  // Check that the article answers a chat question before generating
+  chatGuardEnabled: false,
 }
 
 export const TTS_VOICE_OPTIONS = [

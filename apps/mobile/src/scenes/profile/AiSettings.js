@@ -21,6 +21,7 @@ import Spinner from 'react-native-loading-spinner-overlay'
 import {
   HY_MT2_TRANSLATION_MODEL,
   BGE_M3_EMBEDDING_MODEL,
+  D1_2B_MODEL,
   canRunOnDevice,
   getDeviceRamBytes,
   downloadModel as downloadLlamaModel,
@@ -29,6 +30,8 @@ import {
 } from '../../ai/llama'
 import { clearEmbeddings } from '../../ai/similar/embeddingStore'
 import { stopEmbedding } from '../../ai/similar/embedder'
+import { clearTopicScores } from '../../ai/decision/topicStore'
+import { HIGHLIGHT_TOPICS, MAX_HIGHLIGHT_TOPICS, activeTopicKeys } from '../../ai/decision/topics'
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return ''
@@ -64,6 +67,10 @@ export default function AiSettings() {
   const [similarStatus, setSimilarStatus] = useState({ downloaded: false, bytes: 0 })
   const [similarDlProgress, setSimilarDlProgress] = useState(0)
   const [similarDownloading, setSimilarDownloading] = useState(false)
+  // d1 2B (decision model) for topic highlights (#25) and the chat guard (#30)
+  const [d1Status, setD1Status] = useState({ downloaded: false, bytes: 0 })
+  const [d1DlProgress, setD1DlProgress] = useState(0)
+  const [d1Downloading, setD1Downloading] = useState(false)
   const ramBytes = getDeviceRamBytes()
   const ramGate = canRunOnDevice(HY_MT2_TRANSLATION_MODEL, ramBytes)
   // useLLM は単一インスタンスで selectedModel のみ追跡するため、DL 中の
@@ -185,6 +192,86 @@ export default function AiSettings() {
       setSimilarDlProgress(0)
     }
   }, [similarStatus, refreshSimilarStatus, updateAiSettings])
+
+  const d1Gate = canRunOnDevice(D1_2B_MODEL, ramBytes)
+  const refreshD1Status = useCallback(async () => {
+    setD1Status(await getLlamaModelStatus(D1_2B_MODEL))
+  }, [])
+  useEffect(() => { refreshD1Status() }, [refreshD1Status])
+
+  // Applies `changes` once d1 2B is on the device, downloading it first
+  const withD1 = useCallback(async (changes) => {
+    if (d1Status.downloaded) {
+      await updateAiSettings({ ...changes, d1Downloaded: true })
+      return
+    }
+    if (!d1Gate.ok) {
+      Alert.alert('Not supported on this device', d1Gate.reason)
+      return
+    }
+    setD1Downloading(true)
+    setD1DlProgress(0)
+    try {
+      await downloadLlamaModel(D1_2B_MODEL, ({ percent }) => setD1DlProgress(percent))
+      await refreshD1Status()
+      await updateAiSettings({ ...changes, d1Downloaded: true })
+      showToast({ title: 'Downloaded', body: 'Decision model ready' })
+    } catch (err) {
+      showErrorToast({ title: 'Download Failed', body: err?.message ?? 'Try again later' })
+    } finally {
+      setD1Downloading(false)
+      setD1DlProgress(0)
+    }
+  }, [d1Status, d1Gate, refreshD1Status, updateAiSettings])
+
+  const selectedTopics = activeTopicKeys(aiSettings.highlightTopics)
+  const toggleTopic = useCallback((key) => {
+    if (selectedTopics.includes(key)) {
+      updateAiSettings({ highlightTopics: selectedTopics.filter((k) => k !== key) })
+      return
+    }
+    if (selectedTopics.length >= MAX_HIGHLIGHT_TOPICS) {
+      showToast({ title: `Up to ${MAX_HIGHLIGHT_TOPICS} topics`, body: 'Turn one off first' })
+      return
+    }
+    withD1({ highlightTopics: [...selectedTopics, key] })
+  }, [selectedTopics, updateAiSettings, withD1])
+
+  const handleToggleGuard = useCallback((value) => {
+    if (!value) {
+      updateAiSettings({ chatGuardEnabled: false })
+      return
+    }
+    withD1({ chatGuardEnabled: true })
+  }, [updateAiSettings, withD1])
+
+  const handleDeleteD1 = useCallback(() => {
+    Alert.alert(
+      'Delete Model',
+      `Delete the decision model${d1Status.bytes ? ` (${formatBytes(d1Status.bytes)})` : ''}? Topic highlights and the chat check stop until you turn them on again.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setIsLoading(true)
+              await updateAiSettings({ d1Downloaded: false, highlightTopics: [], chatGuardEnabled: false })
+              await deleteLlamaModel(D1_2B_MODEL)
+              await clearTopicScores()
+              await refreshD1Status()
+              showToast({ title: 'Deleted', body: 'Decision model removed' })
+            } catch (err) {
+              showErrorToast({ title: 'Error', body: err?.message ?? 'Failed to delete' })
+            } finally {
+              setIsLoading(false)
+            }
+          },
+        },
+      ],
+    )
+  }, [d1Status, refreshD1Status, updateAiSettings])
 
   const handleDeleteSimilar = useCallback(() => {
     Alert.alert(
@@ -528,6 +615,103 @@ export default function AiSettings() {
               <Text style={[styles.modelHint, { color: theme.textMuted }]}>
                 Turn on to download (Wi-Fi recommended; ~1.13 GB). Falls back to
                 LFM2.5 if turned off.
+              </Text>
+            )}
+          </View>
+        </View>
+
+        {/* Article checks — d1 2B decision model (llama.rn, opt-in) */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>Article Checks</Text>
+          <View style={[styles.card, { backgroundColor: theme.card }]}>
+            <Text style={[styles.toggleLabel, { color: theme.text }]}>Highlight Topics</Text>
+            <Text style={[styles.toggleDescription, { color: theme.textMuted, marginBottom: 10 }]}>
+              Unread articles about these topics get a chip in the list. Pick up
+              to {MAX_HIGHLIGHT_TOPICS}.
+            </Text>
+            <View style={styles.languageOptions}>
+              {HIGHLIGHT_TOPICS.map((topic) => {
+                const isActive = selectedTopics.includes(topic.key)
+                return (
+                  <TouchableOpacity
+                    key={topic.key}
+                    style={[
+                      styles.languageButton,
+                      { borderColor: theme.border },
+                      isActive && styles.languageButtonActive,
+                    ]}
+                    onPress={() => toggleTopic(topic.key)}
+                    disabled={d1Downloading}
+                    accessibilityState={{ selected: isActive }}
+                  >
+                    <Text style={[
+                      styles.languageButtonText,
+                      { color: theme.text },
+                      isActive && styles.languageButtonTextActive,
+                    ]}>
+                      {topic.label}
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
+
+            <View style={[styles.toggleRow, { marginTop: 16 }]}>
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={[styles.toggleLabel, { color: theme.text }]}>
+                  Check Chat Questions
+                </Text>
+                <Text style={[styles.toggleDescription, { color: theme.textMuted }]}>
+                  Before answering in article chat, check that the article
+                  covers the question; if not, say so instead of guessing.
+                  Adds a few seconds to each answer.
+                </Text>
+              </View>
+              <Switch
+                value={!!aiSettings.chatGuardEnabled}
+                onValueChange={handleToggleGuard}
+                disabled={d1Downloading}
+                trackColor={{ false: '#767577', true: colors.primary }}
+                thumbColor={aiSettings.chatGuardEnabled ? colors.white : '#f4f3f4'}
+              />
+            </View>
+
+            {!d1Gate.ok && (
+              <Text style={[styles.modelHint, { color: colors.redSecondary, marginTop: 8 }]}>
+                ⚠ {d1Gate.reason}
+              </Text>
+            )}
+
+            {d1Downloading && (
+              <View style={{ marginTop: 12 }}>
+                <Text style={[styles.hyMt2DlLabel, { color: theme.text }]}>
+                  Downloading… {Math.round(d1DlProgress * 100)}%
+                </Text>
+                <View style={[styles.hyMt2DlTrack, { backgroundColor: theme.border }]}>
+                  <View style={[styles.hyMt2DlFill, { width: `${Math.round(d1DlProgress * 100)}%` }]} />
+                </View>
+              </View>
+            )}
+
+            {d1Status.downloaded && !d1Downloading && (
+              <View style={styles.hyMt2InfoRow}>
+                <Text style={[styles.modelHint, { color: theme.textMuted, marginTop: 0, fontStyle: 'normal' }]}>
+                  LFM d1 2B · Downloaded · {formatBytes(d1Status.bytes)}
+                </Text>
+                <TouchableOpacity
+                  onPress={handleDeleteD1}
+                  style={styles.hyMt2DeleteButton}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.hyMt2DeleteText}>Delete</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {d1Gate.ok && !d1Status.downloaded && !d1Downloading && (
+              <Text style={[styles.modelHint, { color: theme.textMuted }]}>
+                Picking a topic or turning on the check downloads the decision
+                model (Wi-Fi recommended; ~1.1 GB).
               </Text>
             )}
           </View>

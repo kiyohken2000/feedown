@@ -77,6 +77,8 @@ export function AiProvider({ children }) {
   // on 4GB devices). Reflects the orchestrator state below.
   const [llamaActive, setLlamaActive] = useState(false)
   const llamaActiveRef = useRef(false)
+  // { background, stopRequested, done } of the llama.rn session in progress
+  const llamaSessionRef = useRef(null)
   // セッション中に「ダウンロード済み登録済み」かどうかを追跡 (重複 AsyncStorage 書き込み防止)
   const markedRef = useRef(new Set())
 
@@ -200,22 +202,41 @@ export function AiProvider({ children }) {
     return getDownloadedBytes(model.executorchModel)
   }, [])
 
-  // Run a llama.rn (GGUF) session — used by the translation feature with
-  // Hy-MT2. Swaps the GPU owner: executorch is suspended (preventLoad=true
-  // → useExecutorchLLM cleanup releases its Metal allocations), then llama.cpp loads
-  // the GGUF, the caller drives one or more completions inside `onSession`,
-  // then the ctx is released and executorch is allowed to reload (eager on
-  // the next render — fine for warm Metal cache).
+  // Run a llama.rn (GGUF) session — translation (Hy-MT2), the d1 decision
+  // model (topic highlights, chat guard) and the benchmark. Swaps the GPU
+  // owner: executorch is suspended (preventLoad=true → useExecutorchLLM
+  // cleanup releases its Metal allocations), then llama.cpp loads the GGUF,
+  // the caller drives it inside `onSession`, then the ctx is released and
+  // executorch is allowed to reload (eager on the next render).
   //
-  // Reject concurrent sessions: callers must serialize.
+  // One session at a time. A `background` session (topic highlights) gives
+  // way: a foreground request asks it to stop, waits for its release, then
+  // runs. A background request while anything runs is rejected, as is a
+  // foreground request while another foreground session runs.
   //
   // contextParams: passed to initLlama (n_ctx, n_gpu_layers, sampling, ...).
-  // onSession(ctx): receives the llama.rn ctx; can call ctx.completion()
-  // multiple times. Whatever it returns becomes runWithLlamaRn's return value.
-  const runWithLlamaRn = useCallback(async ({ model, contextParams = {}, onSession }) => {
-    if (llamaActiveRef.current) {
+  // onSession(ctx, { shouldStop }): drives the ctx; background sessions must
+  // check shouldStop() between steps. Its return value is returned.
+  const runWithLlamaRn = useCallback(async ({ model, contextParams = {}, onSession, background = false }) => {
+    const current = llamaSessionRef.current
+    if (current) {
+      if (background || !current.background) {
+        throw new Error('llama.rn session already in progress')
+      }
+      current.stopRequested = true
+      await current.done
+    }
+    if (llamaSessionRef.current) {
+      // Another foreground request won the race while this one waited
       throw new Error('llama.rn session already in progress')
     }
+    let finish
+    const session = {
+      background,
+      stopRequested: false,
+      done: new Promise((r) => { finish = r }),
+    }
+    llamaSessionRef.current = session
     llamaActiveRef.current = true
     setLlamaActive(true)
 
@@ -230,22 +251,34 @@ export function AiProvider({ children }) {
       // finish its current text and release before this model loads
       await stopEmbedding()
       await new Promise((r) => setTimeout(r, swapDelayMs))
+      if (session.stopRequested) return undefined
       ctx = await initLlama({
         model: toNativePath(modelPathFor(model)),
         n_ctx: 4096,
         n_gpu_layers: 99,
         ...contextParams,
       })
-      return await onSession(ctx)
+      return await onSession(ctx, { shouldStop: () => session.stopRequested })
     } finally {
       try {
         if (ctx) await ctx.release()
       } catch (e) {
         console.warn('[AiContext] llama ctx release failed:', e?.message ?? e)
       }
+      llamaSessionRef.current = null
       llamaActiveRef.current = false
       setLlamaActive(false)
+      finish()
     }
+  }, [])
+
+  // Ask a background session (topic highlights) to stop, e.g. when the user
+  // opens an article and may ask for a summary. Resolves once it released.
+  const stopBackgroundLlama = useCallback(async () => {
+    const current = llamaSessionRef.current
+    if (!current?.background) return
+    current.stopRequested = true
+    await current.done
   }, [])
 
   // 進行中の DL を中断する。useExecutorchLLM は単一インスタンスで
@@ -298,6 +331,7 @@ export function AiProvider({ children }) {
         deleteModel,
         cancelDownload,
         runWithLlamaRn,
+        stopBackgroundLlama,
         llamaActive,
       }}
     >

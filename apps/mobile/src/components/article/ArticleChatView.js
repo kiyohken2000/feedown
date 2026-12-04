@@ -202,7 +202,9 @@ export default function ArticleChatView({
   }, [onSend, isGenerating])
 
   const handleQuickQuestion = (question) => {
-    if (!isGenerating) onSend(question)
+    // Preset questions are about the article itself ("what can't this
+    // article answer?"), so the answer-in-article check would refuse them
+    if (!isGenerating) onSend(question, { skipGuard: true })
   }
 
   const renderBubble = (props) => (

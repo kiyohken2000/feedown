@@ -22,6 +22,7 @@ import FeedIcon from '../../components/FeedIcon'
 import { loadBgSettings } from '../../utils/backgroundRefresh'
 import { keywordRanges, matchKeyword } from '../../utils/newArticleNotifications'
 import { useSimilarArticles } from '../../ai/similar/useSimilarArticles'
+import { useTopicHighlights } from '../../ai/decision/useTopicHighlights'
 
 export default function Home() {
   const navigation = useNavigation()
@@ -128,6 +129,8 @@ export default function Home() {
   // "For you": articles close to the favorites (on-device embeddings, opt-in
   // in AI Settings)
   const similarMarks = useSimilarArticles(articles)
+  // #25: unread articles about the topics picked in AI Settings (d1 2B)
+  const topicMatches = useTopicHighlights(articles)
 
   // The title with the keyword parts in a marker-style background
   const renderTitle = (title, ranges) => {
@@ -281,6 +284,8 @@ export default function Home() {
     const match = keywordMatches.get(article.id)
     const keyword = match?.label
     const forYou = similarMarks.has(article.id)
+    // One chip keeps the meta row on one line; the rest go to the label
+    const topics = topicMatches.get(article.id)
 
     return (
       <TouchableOpacity
@@ -321,6 +326,16 @@ export default function Home() {
             {keyword && (
               <View style={styles.keywordChip} accessibilityLabel={`Matches keyword ${keyword}`}>
                 <Text style={styles.keywordChipText} numberOfLines={1}>{keyword}</Text>
+              </View>
+            )}
+            {topics && (
+              <View
+                style={[styles.topicChip, { backgroundColor: theme.border }]}
+                accessibilityLabel={`Topic ${topics.join(', ')}`}
+              >
+                <Text style={[styles.topicChipText, { color: theme.text }]} numberOfLines={1}>
+                  {topics[0]}{topics.length > 1 ? ` +${topics.length - 1}` : ''}
+                </Text>
               </View>
             )}
             {forYou && (
@@ -670,6 +685,17 @@ const styles = StyleSheet.create({
   },
   keywordChipText: {
     color: colors.white,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  topicChip: {
+    marginLeft: 6,
+    maxWidth: 110,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 8,
+  },
+  topicChipText: {
     fontSize: 11,
     fontWeight: '600',
   },

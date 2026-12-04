@@ -5,6 +5,9 @@ import { buildArticleContext, truncateForRetry } from './articleContext'
 import { buildSummaryMessages, buildSignalsMessages, buildChatMessagesForGenerate, buildRepairPromptMessages } from './prompts'
 import { parseSummaryOutput, parseSignalsOutput, stripThinkTags } from './jsonOutput'
 import { getSummaryCache, saveSummaryCache, getSignalsCache, saveSignalsCache } from './aiCache'
+import { D1_2B_MODEL } from './llama/models'
+import { prepareClassifier } from './llama/classifiers'
+import { guardContextParams, guardQuestion, guardRefusal, guardState, shouldRefuse } from './decision/chatGuard'
 
 export const PERSPECTIVES = ['brief', 'technical', 'critical']
 
@@ -39,7 +42,7 @@ const CHAT_GENERATION_CONFIG = {
 }
 
 export function useArticleAi(article, readerContent = null) {
-  const { llm, settings, selectedModel } = useAi()
+  const { llm, settings, selectedModel, runWithLlamaRn } = useAi()
 
   // Summary state (per perspective)
   const [summaryResults, setSummaryResults] = useState({})
@@ -60,6 +63,10 @@ export function useArticleAi(article, readerContent = null) {
 
   // { feature: 'summary'|'signals', perspective?, articleCtx, messages, outputLanguage, retrying }
   const pendingRef = useRef(null)
+  // Chat history waiting for executorch to reload after the guard's
+  // llama.rn session (#30)
+  const queuedChatRef = useRef(null)
+  const [queuedChatTick, setQueuedChatTick] = useState(0)
 
   const maxInputChars = selectedModel?.maxInputChars
   const articleCtx = useMemo(
@@ -276,8 +283,52 @@ export function useArticleAi(article, readerContent = null) {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
   }
 
-  const sendChatMessage = async (text) => {
-    if (!settings.enabled || !llm.isReady || llm.isGenerating) return
+  const startChatGenerate = (history) => {
+    const messages = buildChatMessagesForGenerate(articleCtx, history)
+    pendingRef.current = { feature: 'chat', articleCtx }
+    llm.configure({ generationConfig: CHAT_GENERATION_CONFIG })
+    llm.generate(messages).catch((err) => {
+      console.warn('LLM chat generate failed:', err)
+      if (pendingRef.current?.feature !== 'chat') return
+      setChatError('Model failed to generate. Try a shorter article or a smaller model.')
+      setIsLoadingChat(false)
+      pendingRef.current = null
+    })
+  }
+
+  // #30: ask d1 2B whether the article answers the question. Returns true
+  // to refuse. Any failure lets the question through: the guard must never
+  // block chat.
+  const articleLacksAnswer = async (question, previousQuestion) => {
+    try {
+      const state = guardState(articleCtx)
+      const p = await runWithLlamaRn({
+        model: D1_2B_MODEL,
+        contextParams: guardContextParams(state),
+        onSession: async (ctx) => {
+          await prepareClassifier(ctx, D1_2B_MODEL)
+          const res = await ctx.decide({
+            state,
+            questions: { answer: { type: 'noul', instructions: guardQuestion(question, previousQuestion) } },
+          })
+          return res?.answers?.answer?.noul
+        },
+      })
+      console.log(`[guard] p=${p}`)
+      return shouldRefuse(p)
+    } catch (e) {
+      console.warn('[guard] skipped:', e?.message ?? e)
+      return false
+    }
+  }
+
+  // skipGuard: preset questions about the article as a whole
+  const sendChatMessage = async (text, { skipGuard = false } = {}) => {
+    const useGuard = !skipGuard && !!(settings.chatGuardEnabled && settings.d1Downloaded)
+    if (!settings.enabled || llm.isGenerating || isLoadingChat) return
+    // With the guard, executorch is swapped out anyway: it only has to be
+    // ready by the time the guard is done
+    if (!useGuard && !llm.isReady) return
     const trimmed = text?.trim()
     if (!trimmed) return
 
@@ -292,17 +343,37 @@ export function useArticleAi(article, readerContent = null) {
     setChatError(null)
     setIsLoadingChat(true)
 
-    const messages = buildChatMessagesForGenerate(articleCtx, nextHistory)
-    pendingRef.current = { feature: 'chat', articleCtx }
-    llm.configure({ generationConfig: CHAT_GENERATION_CONFIG })
-    llm.generate(messages).catch((err) => {
-      console.warn('LLM chat generate failed:', err)
-      if (pendingRef.current?.feature !== 'chat') return
-      setChatError('Model failed to generate. Try a shorter article or a smaller model.')
+    if (!useGuard) {
+      startChatGenerate(nextHistory)
+      return
+    }
+    const previousQuestion = [...chatHistory].reverse().find((m) => m.role === 'user')?.content ?? null
+    if (await articleLacksAnswer(trimmed, previousQuestion)) {
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-guard`,
+          role: 'assistant',
+          content: guardRefusal(settings.outputLanguage ?? 'ja'),
+          createdAt: new Date().toISOString(),
+          guarded: true,
+        },
+      ])
       setIsLoadingChat(false)
-      pendingRef.current = null
-    })
+      return
+    }
+    // executorch reloads after the guard's session; generate once it is ready
+    queuedChatRef.current = nextHistory
+    setQueuedChatTick((t) => t + 1)
   }
+
+  useEffect(() => {
+    if (!queuedChatRef.current || !llm.isReady || llm.isGenerating) return
+    const history = queuedChatRef.current
+    queuedChatRef.current = null
+    startChatGenerate(history)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [llm.isReady, llm.isGenerating, queuedChatTick])
 
   const clearChat = () => {
     setChatHistory([])

@@ -198,3 +198,8 @@ export const BENCH_ONLY_LLAMA_MODELS = [
   ...SEMIF_JUDGE_MODELS,
   BGE_M3_EMBEDDING_MODEL,
 ]
+
+// The decision model the app uses (#25 topic highlights, #30 chat guard).
+// Chosen over d1-omni 600M, bge-m3-zeroshot and Qwen3.5 2B on the
+// 2026-12-04 bench (docs/llama-rn-post-merge-plan.md phase G).
+export const D1_2B_MODEL = D1_DECISION_MODELS[1]
