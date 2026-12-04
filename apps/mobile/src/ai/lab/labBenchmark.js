@@ -97,27 +97,46 @@ const EXECUTORCH_GENERATION_CONFIG = {
   minP: 0.1,
 }
 
-// Benchmark 対象モデル一覧 (canonical)。Benchmark 画面はこのリストから
+// Benchmark 対象モデル一覧 (canonical)。Lab 画面はこのリストから
 // ダウンロード済みのものだけを表示する。
 //   backend: 'executorch' | 'llama.rn'
-//   kind:    'summary' | 'digest' | 'translation' | 'judge' | 'embed'
-//            — 流すプロンプトと verdict の切替に使う
+//   kind:    'summary' | 'translation' | 'judge' | 'embed'
+//            — 'summary' は生成モデル。流すテスト (BENCH_TESTS) は画面で選ぶ
 //
-// digest = 記事 30 件を渡す長い入力 (今日のまとめと、一覧からの検索)。
-// LFM3 (llama.rn) と executorch のモデルで同じ入力を比べる。1 つのモデルを
-// summary と digest の 2 行で出すので、行の id は `${model.id}#digest`、
-// モデル自体の id は baseId に持つ。
 // judge = 「当てはまるか」の判定 (src/ai/llama/classifiers.js)。生成速度では
 // なく正解数と確率の分布を見る。embed = 埋め込みでお気に入りに近い新着を
-// 並べる。judge / embed と LFM3 は Benchmark 画面からだけ DL する。
-const digestRow = (row) => ({
-  ...row,
-  id: `${row.id}#digest`,
-  baseId: row.id,
-  displayName: `${row.displayName} — digest`,
-  notes: 'Daily digest and article search over 30 articles (Japanese)',
-  kind: 'digest',
-})
+// 並べる。judge / embed と LFM3 は Lab 画面からだけ DL する。
+
+// 生成モデルに流すテスト。1 モデル 1 行のまま、どれを流すかを画面で選ぶ。
+//   summary — 英語の要約 3 本 (速度の比較、verdict 付き)
+//   digest  — 記事 30 件を渡す長い入力 (今日のまとめと一覧からの検索)。出力を読む
+export const BENCH_TESTS = [
+  { id: 'summary', label: 'Summary prompts' },
+  { id: 'digest', label: 'Digest prompts' },
+]
+
+export function promptsForTests(tests) {
+  return tests.flatMap((t) =>
+    (t === 'digest' ? DIGEST_PROMPTS : BENCHMARK_PROMPTS_SUMMARY).map((p) => ({ ...p, test: t })),
+  )
+}
+
+// 前の結果に今回の結果を重ねる。今回流さなかったテストの結果は残す
+export function mergeGenerationResult(prev, next, tests) {
+  if (!prev?.prompts || next?.judge || next?.embed) return next
+  const kept = prev.prompts.filter((p) => !tests.includes(p.test ?? 'summary'))
+  return { ...next, prompts: [...kept, ...(next.prompts ?? [])] }
+}
+
+// プロンプトをテストごとに分ける (旧形式の結果は test が無いので summary)
+export function promptsByTest(result) {
+  const out = {}
+  for (const p of result?.prompts ?? []) {
+    const t = p.test ?? 'summary'
+    ;(out[t] ??= []).push(p)
+  }
+  return out
+}
 
 const judgeRow = (m, notes) => ({
   id: m.id,
@@ -151,8 +170,6 @@ const lfm3Row = {
 export const ALL_BENCHMARK_MODELS = [
   ...executorchRows,
   lfm3Row,
-  ...executorchRows.map(digestRow),
-  digestRow(lfm3Row),
   {
     id: HY_MT2_TRANSLATION_MODEL.id,
     displayName: HY_MT2_TRANSLATION_MODEL.displayName,
@@ -408,6 +425,11 @@ function evaluateDigestResult(result) {
 // llama.rn backend は ctx.completion の partial callback で直接測る。
 export function useBenchmarkRunner() {
   const { llm, selectedModel, updateSettings, runWithLlamaRn } = useAi()
+  // The general LLM switches engine with the selected model (executorch or
+  // llama.rn), and `llm` is a different object afterwards: read it through a
+  // ref, or a run that switched models calls the released one
+  const llmRef = useRef(llm)
+  llmRef.current = llm
   const [phase, setPhase] = useState('idle') // idle | loading | running | done | error | cancelled
   const [progress, setProgress] = useState(null) // { promptIdx, total } | null
   const stateRef = useRef(null)
@@ -455,15 +477,13 @@ export function useBenchmarkRunner() {
 
   // executorch backend 用の benchmark
   const runExecutorchBenchmark = useCallback(
-    async (targetModel) => {
+    async (targetModel, tests = ['summary']) => {
       setPhase('loading')
       setProgress(null)
 
       let coldLoadMs = 0
-      // digest 行は同じモデルの別の行 (id に #digest が付く)
-      const modelId = targetModel.baseId ?? targetModel.id
-      const prompts =
-        targetModel.kind === 'digest' ? DIGEST_PROMPTS : BENCHMARK_PROMPTS_SUMMARY
+      const modelId = targetModel.id
+      const prompts = promptsForTests(tests)
       const needsSwap = selectedModel?.id !== modelId
       const needsLoad = !llm.isReady
 
@@ -499,8 +519,8 @@ export function useBenchmarkRunner() {
       const promptResults = []
       for (let i = 0; i < prompts.length; i++) {
         if (cancelRef.current) break
-        setProgress({ promptIdx: i, total: prompts.length })
         const prompt = prompts[i]
+        setProgress({ promptIdx: i, total: prompts.length, label: prompt.label })
 
         const runPromise = new Promise((resolve) => {
           stateRef.current = {
@@ -529,8 +549,9 @@ export function useBenchmarkRunner() {
                 decodeMs,
                 chars,
                 charsPerSec: decodeMs > 0 ? chars / (decodeMs / 1000) : 0,
+                test: prompt.test,
                 // digest は出力を読んで質を見る
-                ...(targetModel.kind === 'digest'
+                ...(prompt.test === 'digest'
                   ? { output: s.lastText, expect: prompt.expect ?? null }
                   : {}),
               })
@@ -539,12 +560,12 @@ export function useBenchmarkRunner() {
         })
 
         try {
-          llm.configure({ generationConfig: EXECUTORCH_GENERATION_CONFIG })
+          llmRef.current.configure({ generationConfig: EXECUTORCH_GENERATION_CONFIG })
         } catch {
           /* configure 失敗は致命ではない */
         }
 
-        llm
+        llmRef.current
           .generate([{ role: 'user', content: prompt.text }])
           .catch((err) => {
             console.warn('[benchmark] generate failed:', err?.message ?? err)
@@ -581,7 +602,7 @@ export function useBenchmarkRunner() {
   // 測る。translation は Hy-MT2 の翻訳プロンプト、summary / digest は
   // executorch と同じプロンプトをそのまま user ターンに入れる。
   const runLlamaRnBenchmark = useCallback(
-    async (targetModel) => {
+    async (targetModel, tests = ['summary']) => {
       setPhase('loading')
       setProgress(null)
 
@@ -594,10 +615,8 @@ export function useBenchmarkRunner() {
       const kind = targetModel.kind
       const prompts =
         kind === 'translation'
-          ? BENCHMARK_PROMPTS_TRANSLATION
-          : kind === 'digest'
-            ? DIGEST_PROMPTS
-            : BENCHMARK_PROMPTS_SUMMARY
+          ? BENCHMARK_PROMPTS_TRANSLATION.map((p) => ({ ...p, test: 'translation' }))
+          : promptsForTests(tests)
       const toMessage = (prompt) =>
         kind === 'translation' ? buildHyMt2PromptText(prompt.text) : prompt.text
       await flushLog(`[benchmark] loading ${llamaModel.id} (${kind})`)
@@ -606,7 +625,7 @@ export function useBenchmarkRunner() {
         await runWithLlamaRn({
           model: llamaModel,
           // digest は記事 30 件 (~2,000 字) + 出力。長い入力を確かめるため広めに取る
-          contextParams: { n_ctx: kind === 'digest' ? 8192 : 4096 },
+          contextParams: { n_ctx: tests.includes('digest') ? 8192 : 4096 },
           onSession: async (ctx) => {
             // cold load は runWithLlamaRn 内部の 400ms swap + initLlama 込み
             coldLoadMs = now() - overallStart
@@ -616,8 +635,8 @@ export function useBenchmarkRunner() {
 
             for (let i = 0; i < prompts.length; i++) {
               if (cancelRef.current) break
-              setProgress({ promptIdx: i, total: prompts.length })
               const prompt = prompts[i]
+              setProgress({ promptIdx: i, total: prompts.length, label: prompt.label })
               const start = now()
               let firstTokenAt = null
 
@@ -661,6 +680,7 @@ export function useBenchmarkRunner() {
                 decodeMs,
                 chars,
                 charsPerSec: decodeMs > 0 ? chars / (decodeMs / 1000) : 0,
+                test: prompt.test,
                 promptTokens: t.prompt_n ?? null,
                 predictedTokens: t.predicted_n ?? null,
                 stoppedAtLimit: !!completion?.stopped_limit,
@@ -854,7 +874,7 @@ export function useBenchmarkRunner() {
   )
 
   const runBenchmark = useCallback(
-    async (targetModel) => {
+    async (targetModel, { tests = ['summary'] } = {}) => {
       if (!targetModel) return null
       try {
         if (targetModel.kind === 'judge') {
@@ -864,9 +884,9 @@ export function useBenchmarkRunner() {
           return await runEmbedBenchmark(targetModel)
         }
         if (targetModel.backend === 'llama.rn') {
-          return await runLlamaRnBenchmark(targetModel)
+          return await runLlamaRnBenchmark(targetModel, tests)
         }
-        return await runExecutorchBenchmark(targetModel)
+        return await runExecutorchBenchmark(targetModel, tests)
       } catch (err) {
         console.warn('[benchmark] runBenchmark threw:', err?.message ?? err)
         stateRef.current = null
@@ -891,8 +911,9 @@ export function useBenchmarkRunner() {
   const cancel = useCallback(() => {
     cancelRef.current = true
     try {
-      if (llm?.isGenerating && typeof llm.interrupt === 'function') {
-        llm.interrupt()
+      const current = llmRef.current
+      if (current?.isGenerating && typeof current.interrupt === 'function') {
+        current.interrupt()
       }
     } catch (e) {
       console.warn('[benchmark] interrupt failed:', e?.message ?? e)

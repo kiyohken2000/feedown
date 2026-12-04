@@ -17,15 +17,15 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { useAi } from '../../contexts/AiContext'
 import {
   ALL_BENCHMARK_MODELS,
-  BENCHMARK_PROMPTS_SUMMARY,
-  BENCHMARK_PROMPTS_TRANSLATION,
   evaluateResult,
   getBenchmarkModelById,
+  BENCH_TESTS,
   judgeSetsOf,
+  mergeGenerationResult,
+  promptsByTest,
   summarizeJudgeItems,
   useBenchmarkRunner,
 } from '../../ai/lab/labBenchmark'
-import { DIGEST_PROMPTS } from '../../ai/llama/benchFixtures'
 import {
   getAllBenchmarkResults,
   saveBenchmarkResult,
@@ -138,6 +138,18 @@ function buildDeviceBlock(deviceInfo) {
   return lines.join('\n')
 }
 
+// Generation results hold the prompts of every test that was run. The
+// verdict and averages use the summary prompts (speed comparison), or the
+// digest prompts when only those were run.
+function generationView(result) {
+  const byTest = promptsByTest(result)
+  if (byTest.summary) return { kind: 'summary', prompts: byTest.summary }
+  if (byTest.digest) return { kind: 'digest', prompts: byTest.digest }
+  return { kind: 'summary', prompts: result.prompts ?? [] }
+}
+
+const TEST_LABELS = Object.fromEntries(BENCH_TESTS.map((t) => [t.id, t.label]))
+
 function buildResultBlock(result) {
   const lines = []
   const model = getBenchmarkModelById(result.modelId)
@@ -145,8 +157,9 @@ function buildResultBlock(result) {
   const kind = model?.kind ?? 'summary'
   if (kind === 'judge') return buildJudgeResultBlock(result, name)
   if (kind === 'embed') return buildEmbedResultBlock(result, name)
-  const verdict = evaluateResult(result, kind)
-  const prompts = result.prompts ?? []
+  const view = kind === 'summary' ? generationView(result) : { kind, prompts: result.prompts ?? [] }
+  const verdict = evaluateResult({ ...result, prompts: view.prompts }, view.kind)
+  const prompts = view.prompts
   const avgRate =
     prompts.length > 0
       ? prompts.reduce((s, p) => s + (p.charsPerSec ?? 0), 0) / prompts.length
@@ -165,12 +178,12 @@ function buildResultBlock(result) {
   lines.push(`Avg decode: ${fmtRate(avgRate)}`)
   lines.push('')
   if (result.error) lines.push(`Error: ${result.error}`)
-  for (const p of prompts) {
+  for (const p of result.prompts ?? []) {
     const tokens = p.promptTokens != null ? ` · ${p.promptTokens} prompt tok → ${p.predictedTokens} tok${p.stoppedAtLimit ? ' (hit limit)' : ''}` : ''
     lines.push(
-      `- ${p.label}: TTFT ${fmtMs(p.ttftMs)} · ${fmtRate(p.charsPerSec)} · ${p.chars} chars in ${fmtMs(p.totalMs)}${tokens}`,
+      `- ${p.test && p.test !== 'translation' ? `[${p.test}] ` : ''}${p.label}: TTFT ${fmtMs(p.ttftMs)} · ${fmtRate(p.charsPerSec)} · ${p.chars} chars in ${fmtMs(p.totalMs)}${tokens}`,
     )
-    if (p.output != null && kind === 'digest') {
+    if (p.output != null && p.test === 'digest') {
       if (p.expect) lines.push(`  expected: ${p.expect}`)
       lines.push('```')
       lines.push(p.output)
@@ -201,6 +214,14 @@ export default function BenchmarkLab() {
   const { phase, progress, runBenchmark, reset, cancel } = useBenchmarkRunner()
 
   const [checkedIds, setCheckedIds] = useState([])
+  // Tests for the generation models (one row per model; what to run is picked here)
+  const [tests, setTests] = useState(['summary'])
+  const toggleTest = (id) => {
+    setTests((prev) => {
+      const next = prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]
+      return next.length > 0 ? next : prev
+    })
+  }
   const [savedResults, setSavedResults] = useState({})
   const [outerProgress, setOuterProgress] = useState(null)
   const [cancelling, setCancelling] = useState(false)
@@ -338,10 +359,12 @@ export default function BenchmarkLab() {
           modelName: model.displayName,
           kind: model.kind,
         })
-        const result = await runBenchmark(model)
+        const raw = await runBenchmark(model, { tests })
         // cancel された (部分結果) は保存しない — 比較対象として
         // 不完全な数字が混ざるのを避ける
-        if (result && !result.cancelled) {
+        if (raw && !raw.cancelled) {
+          // 今回流さなかったテストの前回の結果は残す
+          const result = mergeGenerationResult(savedResults[raw.modelId], raw, tests)
           await saveBenchmarkResult(result)
           setSavedResults((prev) => ({ ...prev, [result.modelId]: result }))
           runResults[result.modelId] = result
@@ -391,6 +414,7 @@ export default function BenchmarkLab() {
     reset,
     deviceInfo,
     savedResults,
+    tests,
   ])
 
   const onCancel = useCallback(() => {
@@ -439,14 +463,7 @@ export default function BenchmarkLab() {
       if (outerProgress?.kind === 'embed') {
         return `embedding ${progress.promptIdx + 1}/${progress.total}`
       }
-      const list =
-        outerProgress?.kind === 'translation'
-          ? BENCHMARK_PROMPTS_TRANSLATION
-          : outerProgress?.kind === 'digest'
-            ? DIGEST_PROMPTS
-            : BENCHMARK_PROMPTS_SUMMARY
-      const p = list[progress.promptIdx]
-      return `prompt ${progress.promptIdx + 1}/${progress.total} — ${p?.label ?? ''}`
+      return `prompt ${progress.promptIdx + 1}/${progress.total} — ${progress.label ?? ''}`
     }
     return null
   })()
@@ -589,7 +606,7 @@ export default function BenchmarkLab() {
                               },
                             ]}
                           >
-                            {model.kind}
+                            {model.kind === 'summary' ? 'generation' : model.kind}
                           </Text>
                         </View>
                         <Text style={[styles.modelNote, { color: theme.textMuted }]}>
@@ -601,6 +618,23 @@ export default function BenchmarkLab() {
                 )
               })
             )}
+
+            <View style={styles.testRow}>
+              <Text style={[styles.modelNote, { color: theme.textMuted }]}>Generation models run:</Text>
+              {BENCH_TESTS.map((t) => {
+                const on = tests.includes(t.id)
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    style={[styles.testChip, { borderColor: on ? colors.primary : theme.border }, on && { backgroundColor: colors.primary }]}
+                    onPress={() => toggleTest(t.id)}
+                    disabled={isRunning}
+                  >
+                    <Text style={[styles.testChipText, { color: on ? colors.white : theme.text }]}>{t.label}</Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
 
             {isRunning ? (
               <>
@@ -669,10 +703,11 @@ export default function BenchmarkLab() {
             )}
 
             <Text style={[styles.modelHint, { color: theme.textMuted }]}>
-              Runs 3 fixed prompts on each checked model sequentially. Summary
-              models use English summarization prompts; translation models use
-              EN→JA translation prompts. Cancel stops between prompts —
-              partial results from the in-progress model are discarded.
+              Runs each checked model in turn. Generation models run the tests
+              picked above (Summary: 3 English prompts; Digest: 30 Japanese
+              articles); a test not run keeps its last result. Translation runs
+              EN→JA prompts, judge and embedding models their fixed sets. Cancel
+              stops between prompts; the in-progress model's results are dropped.
             </Text>
           </View>
         </View>
@@ -734,7 +769,7 @@ export default function BenchmarkLab() {
                 )
               })}
               <Text style={[styles.modelHint, { color: theme.textMuted }]}>
-                LFM3 (summary / digest), judge models (3 fixed Japanese sets: political insults, interest match, chat guard) and the embedding model. Downloads here only; no feature uses these models.
+                LFM3, judge models (3 fixed Japanese sets: political insults, interest match, chat guard) and the embedding model. Downloads here only; no feature uses these models.
               </Text>
             </View>
           </View>
@@ -770,9 +805,10 @@ export default function BenchmarkLab() {
             {savedEntries.map((r) => {
               const model = getBenchmarkModelById(r.modelId)
               const kind = model?.kind ?? 'summary'
-              const verdict = evaluateResult(r, kind)
+              const view = kind === 'summary' ? generationView(r) : { kind, prompts: r.prompts ?? [] }
+              const verdict = evaluateResult(kind === 'summary' ? { ...r, prompts: view.prompts } : r, view.kind)
               const verdictColor = TIER_COLORS[verdict.tier] ?? TIER_COLORS.unknown
-              const prompts = r.prompts ?? []
+              const prompts = view.prompts
               const avgRate =
                 prompts.length > 0
                   ? prompts.reduce((s, p) => s + (p.charsPerSec ?? 0), 0) /
@@ -905,10 +941,10 @@ export default function BenchmarkLab() {
 
                   <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
-                  {prompts.map((p) => (
-                    <View key={p.promptId} style={styles.promptRow}>
+                  {(r.prompts ?? []).map((p) => (
+                    <View key={`${p.test ?? 'summary'}-${p.promptId}`} style={styles.promptRow}>
                       <Text style={[styles.promptLabel, { color: theme.textMuted }]}>
-                        {p.label}
+                        {kind === 'summary' ? `${TEST_LABELS[p.test ?? 'summary']} · ` : ''}{p.label}
                       </Text>
                       <View style={styles.promptMetrics}>
                         <Text style={[styles.promptMetric, { color: theme.text }]}>
@@ -921,7 +957,7 @@ export default function BenchmarkLab() {
                           {p.chars} chars in {fmtMs(p.totalMs)}
                         </Text>
                       </View>
-                      {kind === 'digest' && p.output != null && (
+                      {p.test === 'digest' && p.output != null && (
                         <Text style={[styles.promptMetric, { color: theme.text, marginTop: 4 }]} selectable>
                           {p.expect ? `(expected: ${p.expect})\n` : ''}
                           {p.output}
@@ -1031,6 +1067,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   modelName: { fontSize: fontSize.normal, fontWeight: '500', marginBottom: 2 },
+  testRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 },
+  testChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1 },
+  testChipText: { fontSize: 12, fontWeight: '600' },
   kindBadge: {
     fontSize: 10,
     fontWeight: '700',
