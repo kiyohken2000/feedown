@@ -27,7 +27,9 @@ export async function stopEmbedding() {
 }
 
 // Returns an array aligned with texts (null where stopped before reaching it).
-export async function embedTexts(model, texts) {
+// onReady: called once the model is loaded (the benchmark times load and
+// embedding separately).
+export async function embedTexts(model, texts, { onReady } = {}) {
   // Queue behind a batch that is still running (a refresh can start one
   // before the previous finished)
   while (running) {
@@ -51,6 +53,7 @@ export async function embedTexts(model, texts) {
         embedding: true,
         pooling_type: 'cls',
       })
+      onReady?.()
       for (let i = 0; i < texts.length; i++) {
         if (stopRequested) break
         const { embedding } = await ctx.embedding(texts[i])

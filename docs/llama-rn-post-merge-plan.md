@@ -346,3 +346,8 @@ executorch 側の数値は現行アプリ (本体ブランチ) で同じプロ�
 - **llama.rn 0.13.0-rc.13 のまま出す**
 - 埋め込みの印は保留 (本物のお気に入りで確かめてから)
 - どれも本番に入れる前に、preview ビルドの実機で速度・メモリと `decide()` を確かめる
+
+### ベンチマーク画面を 2 つに分けた (2026-12-04)
+
+- **Model Benchmark（利用者向け）**: 自分の端末でどのモデルがどの速さで動くかを確かめる画面。Ember（`kiyohken2000/5ch-browser-template` の `AiBenchmark`）と同じ並び（端末 → 端末にあるモデルをチェック → 実行 / 停止 → 結果のコピー / 消去）。並ぶのはアプリが使うモデルで端末にあるものだけ（生成モデル、Hy-MT2、d1 2B、bge-m3）。モデルの用途で測るものが決まる: 生成は日本語の要約 1 本（読み込み・最初の文字まで・読む速さ・書く速さ）、翻訳は英文 1 段落、判定はガードの例題 20 件（1 件の時間と正解数）、埋め込みは記事 20 件（CPU、1 件の時間）。結果は 0〜100 の点数（Ember と同じ対数の式）と段階（Snappy / Practical / Slow / Too slow）。コード: `src/ai/benchmark.js`、`src/ai/benchmarkScore.js`、`src/scenes/profile/Benchmark.js`。
+- **Benchmark Lab（調べる用）**: これまでのベンチ（候補モデルの DL、判定の 3 セットと内訳、今日のまとめのプロンプト、埋め込みの順位）。Model Benchmark のタイトルを長押しすると開く。preview ビルドでも開ける（実機の計測は preview ビルドで行うため、`__DEV__` では隠さない）。コード: `src/ai/lab/`、`src/scenes/profile/BenchmarkLab.js`。
