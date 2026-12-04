@@ -1,5 +1,5 @@
 # BRUSHUP #28: long-press → Read Later puts the article in the Later tab (with
-# a badge and the days left); opening it takes it out, "Keep for Later" puts
+# the days left); opening it takes it out, "Keep for Later" puts
 # it back, and the list survives a relaunch. Needs an unread article.
 # Leaves the Later list empty.
 appId: net.votepurchase.feedown
@@ -30,6 +30,10 @@ name: Read later
     timeout: 10000
 - tapOn: "Keep for Later"
 - assertVisible: "Remove from Later"
+# The "Saved" toast covers the Back button for a moment
+- extendedWaitUntil:
+    notVisible: "Saved"
+    timeout: 10000
 - tapOn: "← Back"
 - assertVisible: "1 saved"
 

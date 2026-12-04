@@ -3,7 +3,6 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import FontIcon from '@expo/vector-icons/FontAwesome'
 import { colors, getThemeColors } from 'theme'
 import { useTheme } from '../../../contexts/ThemeContext'
-import { useReadLater } from '../../../contexts/ReadLaterContext'
 
 // stack navigators
 import { HomeStacks } from '../stacks/HomeStacks'
@@ -17,8 +16,6 @@ const Tab = createBottomTabNavigator()
 export default function TabNavigator() {
   const { isDarkMode } = useTheme()
   const theme = getThemeColors(isDarkMode)
-  // #28: the Later tab shows how many articles wait there
-  const { count: laterCount } = useReadLater()
 
   return (
     <Tab.Navigator
@@ -55,8 +52,6 @@ export default function TabNavigator() {
         component={LaterStacks}
         options={{
           tabBarLabel: 'Later',
-          tabBarBadge: laterCount > 0 ? laterCount : undefined,
-          tabBarBadgeStyle: { backgroundColor: colors.primary },
           tabBarIcon: ({ color, size }) => (
             <FontIcon
               name="clock-o"
