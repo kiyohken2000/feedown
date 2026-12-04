@@ -15,7 +15,15 @@ export default function Later() {
   const navigation = useNavigation()
   const { isDarkMode } = useTheme()
   const theme = getThemeColors(isDarkMode)
-  const { items, removeFromLater } = useReadLater()
+  const { items, removeFromLater, clearLater } = useReadLater()
+
+  // Empty the whole list (the articles stay read)
+  const confirmClear = useCallback(() => {
+    Alert.alert('Clear Later', `Remove all ${items.length} articles from Later?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear', style: 'destructive', onPress: clearLater },
+    ])
+  }, [items.length, clearLater])
 
   const openArticle = useCallback((article) => {
     navigation.navigate('LaterDetail', { article })
@@ -69,8 +77,15 @@ export default function Later() {
     <ScreenTemplate>
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
         <Text style={styles.headerTitle}>Later</Text>
-        <View style={styles.countBadge}>
-          <Text style={styles.countText}>{items.length} saved</Text>
+        <View style={styles.headerRight}>
+          {items.length > 0 && (
+            <TouchableOpacity onPress={confirmClear} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Text style={styles.clearText}>Clear</Text>
+            </TouchableOpacity>
+          )}
+          <View style={styles.countBadge}>
+            <Text style={styles.countText}>{items.length} saved</Text>
+          </View>
         </View>
       </View>
       <FlatList
@@ -104,6 +119,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   headerTitle: { fontSize: fontSize.xxLarge, fontWeight: 'bold', color: colors.primary },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  clearText: { color: colors.redSecondary, fontSize: fontSize.middle, fontWeight: '600' },
   countBadge: { backgroundColor: colors.primary, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 },
   countText: { color: colors.white, fontSize: fontSize.small, fontWeight: '600' },
   listContent: { paddingHorizontal: 12, paddingVertical: 8, flexGrow: 1 },

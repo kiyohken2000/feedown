@@ -19,6 +19,7 @@ export const ReadLaterContext = createContext({
   isLater: () => false,
   addToLater: () => {},
   removeFromLater: () => {},
+  clearLater: () => {},
 })
 
 export function ReadLaterProvider({ children }) {
@@ -60,6 +61,10 @@ export function ReadLaterProvider({ children }) {
     update((prev) => removeItem(prev, articleId))
   }, [update])
 
+  const clearLater = useCallback(() => {
+    update(() => [])
+  }, [update])
+
   // Expired entries also go when the list is used (the app can stay open)
   const visible = useMemo(() => dropExpired(items), [items])
   const ids = useMemo(() => new Set(visible.map((it) => it.article.id)), [visible])
@@ -71,7 +76,8 @@ export function ReadLaterProvider({ children }) {
     isLater,
     addToLater,
     removeFromLater,
-  }), [visible, isLater, addToLater, removeFromLater])
+    clearLater,
+  }), [visible, isLater, addToLater, removeFromLater, clearLater])
 
   return <ReadLaterContext.Provider value={value}>{children}</ReadLaterContext.Provider>
 }
