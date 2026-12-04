@@ -1,6 +1,6 @@
 import { Platform } from 'react-native'
 import { models } from 'react-native-executorch'
-import { RAM_TIER } from './llama/models'
+import { RAM_TIER, LFM3_1_7B_MODEL } from './llama/models'
 
 // executorchModel = { modelPath, tokenizerPath, tokenizerConfigPath } as
 // remote URLs (react-native-executorch 0.11 new API, v0.11.0 exports).
@@ -42,6 +42,19 @@ export const FEEDOWN_LLM_MODELS = [
     features: ['summary'],
     notes: 'Balanced quality and performance.',
     maxInputChars: 5000,
+  },
+  // llama.rn (GGUF). `engine: 'llama_rn'` makes AiContext run it with
+  // useLlamaRnLLM instead of executorch; everything else uses it the same way.
+  {
+    id: 'lfm3_1_7b',
+    engine: 'llama_rn',
+    llamaModel: LFM3_1_7B_MODEL,
+    displayName: 'LFM 3 - 1.7B',
+    recommendation: 'candidate',
+    features: ['summary'],
+    notes: 'Newer LFM generation (llama.rn). Follows instructions on long input better.',
+    maxInputChars: 5000,
+    minDeviceRamBytes: RAM_TIER.TIER_4GB,
   },
   {
     id: 'qwen3_0_6b_quantized',
@@ -112,6 +125,10 @@ export const FEEDOWN_LLM_MODELS = [
     minDeviceRamBytes: RAM_TIER.TIER_8GB,
   },
 ]
+
+export function engineOf(model) {
+  return model?.engine ?? 'executorch'
+}
 
 export function getModelById(id) {
   return FEEDOWN_LLM_MODELS.find((m) => m.id === id) ?? null

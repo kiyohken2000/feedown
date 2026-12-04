@@ -18,6 +18,7 @@ import { stopEmbedding } from '../ai/similar/embedder'
 import {
   FEEDOWN_DEFAULT_LLM_ID,
   FEEDOWN_LLM_MODELS,
+  engineOf,
   getModelById,
 } from '../ai/models'
 import {
@@ -25,7 +26,14 @@ import {
   getAiSettings,
   saveAiSettings,
 } from '../ai/aiStorage'
-import { modelPathFor, toNativePath } from '../ai/llama'
+import {
+  LFM3_1_7B_MODEL,
+  deleteModel as deleteLlamaModel,
+  getModelStatus as getLlamaModelStatus,
+  modelPathFor,
+  toNativePath,
+} from '../ai/llama'
+import { useLlamaRnLLM } from '../ai/llama/useLlamaRnLLM'
 import { sweepExpiredAiCache } from '../ai/aiCache'
 import { canRunOnDevice } from '../ai/llama/models'
 import { useExecutorchLLM } from '../ai/executorch/useExecutorchLLM'
@@ -116,12 +124,28 @@ export function AiProvider({ children }) {
     return getModelById(FEEDOWN_DEFAULT_LLM_ID)
   }, [settings.selectedModelId])
 
+  // The general LLM runs on executorch or llama.rn depending on the selected
+  // model (`engine` in ai/models.js). Both hooks are always called (hook
+  // rules); only the selected engine loads, the other stays released, and
+  // `llm` is whichever is active — callers never see the difference.
+  // Same approach as kiyohken2000/priveat's LLMProvider.
+  //
   // preventLoad: AI 無効 / 初期化未完了 / ユーザーが Download を押していない
-  // / llama.rn セッションが GPU を占有中
-  const llm = useExecutorchLLM({
-    model: selectedModel?.executorchModel ?? FEEDOWN_LLM_MODELS[0].executorchModel,
-    preventLoad: !initialized || !settings.enabled || !settings.downloadEnabled || llamaActive,
+  // / llama.rn セッション (翻訳・判定) が GPU を占有中
+  const engine = engineOf(selectedModel)
+  const blocked = !initialized || !settings.enabled || !settings.downloadEnabled || llamaActive
+  const executorchLLM = useExecutorchLLM({
+    // The hook needs a model even while idle; any executorch entry will do
+    model:
+      selectedModel?.executorchModel
+      ?? FEEDOWN_LLM_MODELS.find((m) => m.executorchModel).executorchModel,
+    preventLoad: blocked || engine !== 'executorch',
   })
+  const llamaLLM = useLlamaRnLLM({
+    model: selectedModel?.llamaModel ?? LFM3_1_7B_MODEL,
+    preventLoad: blocked || engine !== 'llama_rn',
+  })
+  const llm = engine === 'llama_rn' ? llamaLLM : executorchLLM
 
   // TTS: uncomment to re-enable
   // const selectedVoice = TTS_VOICE_MAP[settings.ttsVoiceId] ?? KOKORO_VOICE_AF_HEART
@@ -198,6 +222,10 @@ export function AiProvider({ children }) {
   // Returns total bytes on disk for the given model, or 0 if not downloaded
   const getModelSize = useCallback(async (modelId) => {
     const model = getModelById(modelId)
+    if (model?.llamaModel) {
+      const status = await getLlamaModelStatus(model.llamaModel)
+      return status.downloaded ? status.bytes : 0
+    }
     if (!model?.executorchModel) return 0
     return getDownloadedBytes(model.executorchModel)
   }, [])
@@ -295,6 +323,10 @@ export function AiProvider({ children }) {
     // preventLoad=true で download が abort される猶予を少し置いてから削除
     await new Promise((r) => setTimeout(r, 300))
     const model = getModelById(modelId)
+    if (model?.llamaModel) {
+      await deleteLlamaModel(model.llamaModel)
+      return
+    }
     if (!model?.executorchModel) return
     await deleteModelFiles(model.executorchModel, sharedUrlsExcept(modelId))
   }, [sharedUrlsExcept])
@@ -302,8 +334,13 @@ export function AiProvider({ children }) {
   // Delete the on-disk files for the given model and update settings
   const deleteModel = useCallback(async (modelId) => {
     const model = getModelById(modelId)
-    if (!model?.executorchModel) return
-    await deleteModelFiles(model.executorchModel, sharedUrlsExcept(modelId))
+    if (model?.llamaModel) {
+      await deleteLlamaModel(model.llamaModel)
+    } else if (model?.executorchModel) {
+      await deleteModelFiles(model.executorchModel, sharedUrlsExcept(modelId))
+    } else {
+      return
+    }
     markedRef.current.delete(modelId)
     setSettings((prev) => {
       const next = {

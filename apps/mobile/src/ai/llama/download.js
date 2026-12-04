@@ -53,7 +53,8 @@ export async function verifyModelIntegrity(model) {
 }
 
 // progressCb: ({ totalBytesWritten, totalBytesExpectedToWrite, percent }) => void
-export async function downloadModel(model, progressCb) {
+// onStart(resumable): lets the caller cancel with resumable.pauseAsync()
+export async function downloadModel(model, progressCb, { onStart } = {}) {
   await ensureModelsDir()
   const path = modelPathFor(model)
   const existing = await getModelStatus(model)
@@ -77,6 +78,7 @@ export async function downloadModel(model, progressCb) {
   )
 
   const startedAt = Date.now()
+  onStart?.(resumable)
   const result = await resumable.downloadAsync()
   if (!result) throw new Error('Download cancelled or failed (no result)')
   await FileSystem.moveAsync({ from: result.uri, to: path })
@@ -93,6 +95,8 @@ export async function downloadModel(model, progressCb) {
 
 export async function deleteModel(model) {
   const path = modelPathFor(model)
+  // A cancelled download leaves its partial file behind
+  await FileSystem.deleteAsync(`${path}.partial`, { idempotent: true })
   const info = await FileSystem.getInfoAsync(path)
   if (!info.exists) return { deleted: false }
   await FileSystem.deleteAsync(path, { idempotent: true })

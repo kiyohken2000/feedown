@@ -128,7 +128,9 @@ const judgeRow = (m, notes) => ({
   kind: 'judge',
 })
 
-const executorchRows = FEEDOWN_LLM_MODELS.map((m) => ({
+// LFM3 is in FEEDOWN_LLM_MODELS too (engine llama_rn); it has its own
+// llama.rn rows below, so only the executorch models go here
+const executorchRows = FEEDOWN_LLM_MODELS.filter((m) => m.executorchModel).map((m) => ({
   id: m.id,
   displayName: m.displayName,
   notes: m.notes,
