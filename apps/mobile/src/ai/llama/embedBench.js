@@ -1,4 +1,4 @@
-// Ranking math for the embedding check (docs/HANDOFF_TO_MAC.md step 7):
+// Ranking math for the embedding check (docs/llama-rn-post-merge-plan.md phase G, step 7):
 // rank today's new articles by closeness to the favorites and see how many
 // of the expected ones land at the top. Pure functions, no model calls.
 

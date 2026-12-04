@@ -120,7 +120,7 @@ export const SEMIF_JUDGE_MODELS = [
   },
 ]
 
-// ---- Bench-only candidates (docs/HANDOFF_TO_MAC.md) -------------------------
+// ---- Bench-only candidates (docs/llama-rn-post-merge-plan.md phase G) ------
 // Downloaded from the Benchmark screen only; no feature uses them yet.
 //   runtime: how the benchmark drives the model
 //     'completion' — chat completion (summary / digest prompts)

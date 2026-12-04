@@ -42,7 +42,7 @@ import {
 
 // SemIf judge の bench は llama.rn 0.13.0-rc.8 で completion 中にネイティブ
 // クラッシュした (iPhone 13 mini, 2026-10-28) ので一度隠した。0.13.0-rc.13 に
-// 上げて再び出す (docs/HANDOFF_TO_MAC.md)。
+// 上げて再び出す (docs/llama-rn-post-merge-plan.md フェーズ G)。
 
 function fmtMs(ms) {
   if (!ms || ms <= 0) return '—'

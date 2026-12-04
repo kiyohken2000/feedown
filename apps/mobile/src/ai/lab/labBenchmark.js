@@ -780,7 +780,7 @@ export function useBenchmarkRunner() {
 
   // 「当てはまるか」の判定ベンチ。同じフィクスチャを semif / decide / rerank
   // の各方式で流し、正解数・1 件あたりの時間・確率の広がりを比べる
-  // (docs/HANDOFF_TO_MAC.md 手順 6・9)。
+  // (docs/llama-rn-post-merge-plan.md フェーズ G 手順 6・9)。
   //   politics — 既存の SemIf 12 件 (5ch の書き込み、政治の罵倒)
   //   interest — 関心 (ローカルLLM / 宇宙開発) に記事が当てはまるか 20 件
   //   guard    — 質問の答えが記事に書かれているか 20 件 (記事チャットのガード)

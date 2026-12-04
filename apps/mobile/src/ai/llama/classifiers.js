@@ -1,5 +1,5 @@
 // One interface over the four ways the benchmark asks "does this text match?"
-// (docs/HANDOFF_TO_MAC.md steps 6 and 9). Each returns the probability that
+// (docs/llama-rn-post-merge-plan.md phase G, steps 6 and 9). Each returns the probability that
 // the item matches, so the models can be compared on the same fixtures.
 //
 //   semif  — one-token A/B completion, P(A) from the label probabilities

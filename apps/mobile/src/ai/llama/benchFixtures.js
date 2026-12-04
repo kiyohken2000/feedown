@@ -1,4 +1,5 @@
-// Fixtures for the model checks in docs/HANDOFF_TO_MAC.md (steps 4, 6-9).
+// Fixtures for the model checks in docs/llama-rn-post-merge-plan.md
+// (phase G, steps 4 and 6-9).
 // All articles are made up for the benchmark. Japanese, because that is what
 // FeedOwn users read; the older SemIf set (judgeFixtures.js) stays as is.
 
