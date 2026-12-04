@@ -20,12 +20,15 @@ import { showToast, showErrorToast } from '../../utils/showToast'
 import Spinner from 'react-native-loading-spinner-overlay'
 import {
   HY_MT2_TRANSLATION_MODEL,
+  BGE_M3_EMBEDDING_MODEL,
   canRunOnDevice,
   getDeviceRamBytes,
   downloadModel as downloadLlamaModel,
   deleteModel as deleteLlamaModel,
   getModelStatus as getLlamaModelStatus,
 } from '../../ai/llama'
+import { clearEmbeddings } from '../../ai/similar/embeddingStore'
+import { stopEmbedding } from '../../ai/similar/embedder'
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return ''
@@ -57,6 +60,10 @@ export default function AiSettings() {
   const [hyMt2Status, setHyMt2Status] = useState({ downloaded: false, bytes: 0 })
   const [hyMt2DlProgress, setHyMt2DlProgress] = useState(0)
   const [hyMt2Downloading, setHyMt2Downloading] = useState(false)
+  // bge-m3 for the "For you" marks — same separate DL flow as Hy-MT2
+  const [similarStatus, setSimilarStatus] = useState({ downloaded: false, bytes: 0 })
+  const [similarDlProgress, setSimilarDlProgress] = useState(0)
+  const [similarDownloading, setSimilarDownloading] = useState(false)
   const ramBytes = getDeviceRamBytes()
   const ramGate = canRunOnDevice(HY_MT2_TRANSLATION_MODEL, ramBytes)
   // useLLM は単一インスタンスで selectedModel のみ追跡するため、DL 中の
@@ -149,6 +156,64 @@ export default function AiSettings() {
       ],
     )
   }, [hyMt2Status, refreshHyMt2Status, updateAiSettings])
+
+  const refreshSimilarStatus = useCallback(async () => {
+    setSimilarStatus(await getLlamaModelStatus(BGE_M3_EMBEDDING_MODEL))
+  }, [])
+  useEffect(() => { refreshSimilarStatus() }, [refreshSimilarStatus])
+
+  const handleToggleSimilar = useCallback(async (value) => {
+    if (!value) {
+      await updateAiSettings({ similarEnabled: false })
+      return
+    }
+    if (similarStatus.downloaded) {
+      await updateAiSettings({ similarEnabled: true, similarDownloaded: true })
+      return
+    }
+    setSimilarDownloading(true)
+    setSimilarDlProgress(0)
+    try {
+      await downloadLlamaModel(BGE_M3_EMBEDDING_MODEL, ({ percent }) => setSimilarDlProgress(percent))
+      await refreshSimilarStatus()
+      await updateAiSettings({ similarEnabled: true, similarDownloaded: true })
+      showToast({ title: 'Downloaded', body: 'Articles like your favorites will be marked "For you"' })
+    } catch (err) {
+      showErrorToast({ title: 'Download Failed', body: err?.message ?? 'Try again later' })
+    } finally {
+      setSimilarDownloading(false)
+      setSimilarDlProgress(0)
+    }
+  }, [similarStatus, refreshSimilarStatus, updateAiSettings])
+
+  const handleDeleteSimilar = useCallback(() => {
+    Alert.alert(
+      'Delete Model',
+      `Delete the "For you" model${similarStatus.bytes ? ` (${formatBytes(similarStatus.bytes)})` : ''}? The marks stop until you turn it on again.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setIsLoading(true)
+              await updateAiSettings({ similarEnabled: false, similarDownloaded: false })
+              await stopEmbedding()
+              await deleteLlamaModel(BGE_M3_EMBEDDING_MODEL)
+              await clearEmbeddings()
+              await refreshSimilarStatus()
+              showToast({ title: 'Deleted', body: '"For you" model removed' })
+            } catch (err) {
+              showErrorToast({ title: 'Error', body: err?.message ?? 'Failed to delete' })
+            } finally {
+              setIsLoading(false)
+            }
+          },
+        },
+      ],
+    )
+  }, [similarStatus, refreshSimilarStatus, updateAiSettings])
 
   const handleDeleteModel = useCallback((model) => {
     const sizeLabel = formatBytes(modelSizes[model.id])
@@ -463,6 +528,63 @@ export default function AiSettings() {
               <Text style={[styles.modelHint, { color: theme.textMuted }]}>
                 Turn on to download (Wi-Fi recommended; ~1.13 GB). Falls back to
                 LFM2.5 if turned off.
+              </Text>
+            )}
+          </View>
+        </View>
+
+        {/* "For you" marks — bge-m3 embeddings (llama.rn, opt-in) */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>Recommendations</Text>
+          <View style={[styles.card, { backgroundColor: theme.card }]}>
+            <View style={styles.toggleRow}>
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={[styles.toggleLabel, { color: theme.text }]}>
+                  Similar to Favorites
+                </Text>
+                <Text style={[styles.toggleDescription, { color: theme.textMuted }]}>
+                  Marks new articles that are close to your favorites with
+                  "For you". Runs on this device; needs 3 or more favorites.
+                </Text>
+              </View>
+              <Switch
+                value={!!aiSettings.similarEnabled || similarDownloading}
+                onValueChange={handleToggleSimilar}
+                disabled={similarDownloading}
+                trackColor={{ false: '#767577', true: colors.primary }}
+                thumbColor={aiSettings.similarEnabled || similarDownloading ? colors.white : '#f4f3f4'}
+              />
+            </View>
+
+            {similarDownloading && (
+              <View style={{ marginTop: 12 }}>
+                <Text style={[styles.hyMt2DlLabel, { color: theme.text }]}>
+                  Downloading… {Math.round(similarDlProgress * 100)}%
+                </Text>
+                <View style={[styles.hyMt2DlTrack, { backgroundColor: theme.border }]}>
+                  <View style={[styles.hyMt2DlFill, { width: `${Math.round(similarDlProgress * 100)}%` }]} />
+                </View>
+              </View>
+            )}
+
+            {similarStatus.downloaded && !similarDownloading && (
+              <View style={styles.hyMt2InfoRow}>
+                <Text style={[styles.modelHint, { color: theme.textMuted, marginTop: 0, fontStyle: 'normal' }]}>
+                  bge-m3 · Downloaded · {formatBytes(similarStatus.bytes)}
+                </Text>
+                <TouchableOpacity
+                  onPress={handleDeleteSimilar}
+                  style={styles.hyMt2DeleteButton}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.hyMt2DeleteText}>Delete</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {!similarStatus.downloaded && !similarDownloading && (
+              <Text style={[styles.modelHint, { color: theme.textMuted }]}>
+                Turn on to download the model (Wi-Fi recommended; ~0.44 GB).
               </Text>
             )}
           </View>

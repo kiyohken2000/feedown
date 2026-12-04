@@ -27,6 +27,10 @@ export const DEFAULT_AI_SETTINGS = {
   translationEngine: 'lfm',
   // True once the Hy-MT2 GGUF has finished downloading on this device.
   hyMt2Downloaded: false,
+  // "For you" marks: articles close to the favorites (bge-m3 embeddings).
+  // Opt-in, needs a 0.44 GB download.
+  similarEnabled: false,
+  similarDownloaded: false,
 }
 
 export const TTS_VOICE_OPTIONS = [

@@ -14,6 +14,7 @@ import {
 } from 'react-native-executorch/legacy'
 */
 import { initLlama } from 'llama.rn'
+import { stopEmbedding } from '../ai/similar/embedder'
 import {
   FEEDOWN_DEFAULT_LLM_ID,
   FEEDOWN_LLM_MODELS,
@@ -225,6 +226,9 @@ export function AiProvider({ children }) {
 
     let ctx = null
     try {
+      // The favorites-similarity embedder runs on its own context; let it
+      // finish its current text and release before this model loads
+      await stopEmbedding()
       await new Promise((r) => setTimeout(r, swapDelayMs))
       ctx = await initLlama({
         model: toNativePath(modelPathFor(model)),

@@ -21,6 +21,7 @@ import NotificationBell from './NotificationBell'
 import FeedIcon from '../../components/FeedIcon'
 import { loadBgSettings } from '../../utils/backgroundRefresh'
 import { keywordRanges, matchKeyword } from '../../utils/newArticleNotifications'
+import { useSimilarArticles } from '../../ai/similar/useSimilarArticles'
 
 export default function Home() {
   const navigation = useNavigation()
@@ -123,6 +124,10 @@ export default function Home() {
     })
     return map
   }, [articles, keywords])
+
+  // "For you": articles close to the favorites (on-device embeddings, opt-in
+  // in AI Settings)
+  const similarMarks = useSimilarArticles(articles)
 
   // The title with the keyword parts in a marker-style background
   const renderTitle = (title, ranges) => {
@@ -275,6 +280,7 @@ export default function Home() {
     const feed = getFeed(article.feedId)
     const match = keywordMatches.get(article.id)
     const keyword = match?.label
+    const forYou = similarMarks.has(article.id)
 
     return (
       <TouchableOpacity
@@ -315,6 +321,11 @@ export default function Home() {
             {keyword && (
               <View style={styles.keywordChip} accessibilityLabel={`Matches keyword ${keyword}`}>
                 <Text style={styles.keywordChipText} numberOfLines={1}>{keyword}</Text>
+              </View>
+            )}
+            {forYou && (
+              <View style={styles.forYouChip} accessibilityLabel="Similar to your favorites">
+                <Text style={styles.forYouChipText} numberOfLines={1}>For you</Text>
               </View>
             )}
           </View>
@@ -659,6 +670,19 @@ const styles = StyleSheet.create({
   },
   keywordChipText: {
     color: colors.white,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  forYouChip: {
+    marginLeft: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 0,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  forYouChipText: {
+    color: colors.primary,
     fontSize: 11,
     fontWeight: '600',
   },
