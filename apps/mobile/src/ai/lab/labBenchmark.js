@@ -6,6 +6,7 @@ import {
   HY_MT2_SAMPLING,
   SEMIF_JUDGE_MODELS,
   LFM3_1_7B_MODEL,
+  GEMMA4_E2B_MODEL,
   D1_DECISION_MODELS,
   BGE_M3_ZEROSHOT_MODEL,
   BGE_M3_EMBEDDING_MODEL,
@@ -222,9 +223,19 @@ const lfm3Row = {
   kind: 'summary',
 }
 
+const gemma4Row = {
+  id: GEMMA4_E2B_MODEL.id,
+  displayName: GEMMA4_E2B_MODEL.displayName,
+  notes: 'Generation candidate for 8 GB+ phones, llama.rn (2.89 GB)',
+  llamaModel: GEMMA4_E2B_MODEL,
+  backend: 'llama.rn',
+  kind: 'summary',
+}
+
 export const ALL_BENCHMARK_MODELS = [
   ...executorchRows,
   lfm3Row,
+  gemma4Row,
   {
     id: HY_MT2_TRANSLATION_MODEL.id,
     displayName: HY_MT2_TRANSLATION_MODEL.displayName,

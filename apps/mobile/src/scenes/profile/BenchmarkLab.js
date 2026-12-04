@@ -376,7 +376,7 @@ export default function BenchmarkLab() {
           completedCount += 1
           console.log(`[benchmark] result\n${buildResultBlock(result)}`)
         }
-        if (cancelledRef.current || result?.cancelled) break
+        if (cancelledRef.current || raw?.cancelled) break
       }
       if (cancelledRef.current) {
         showToast({

@@ -147,6 +147,20 @@ export const LFM3_1_7B_MODEL = {
   runtime: 'completion',
 }
 
+// Gemma 4 E2B as a stronger generation candidate for 8 GB+ phones. 3.1 GB
+// (per-layer embeddings make the file large for a "2B"); it ran out of
+// memory on iPhone 13 mini (4 GB) in the earlier PoC. Sampling: Google's
+// recommended values. Lab only for now.
+export const GEMMA4_E2B_MODEL = {
+  id: 'gemma-4-E2B-it-Q4_K_M',
+  displayName: 'Gemma 4 E2B Q4_K_M',
+  url: 'https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf',
+  expectedBytes: 3_106_738_272,
+  minDeviceRamBytes: RAM_TIER.TIER_8GB,
+  sampling: { temperature: 1.0, top_p: 0.95, top_k: 64 },
+  runtime: 'completion',
+}
+
 // Decision models answer typed questions in one forward pass. A question is
 // read in one batch, so n_batch / n_ubatch must hold the whole state.
 export const D1_DECISION_MODELS = [
@@ -193,6 +207,7 @@ export const BGE_M3_EMBEDDING_MODEL = {
 // AI Settings instead)
 export const BENCH_ONLY_LLAMA_MODELS = [
   LFM3_1_7B_MODEL,
+  GEMMA4_E2B_MODEL,
   ...D1_DECISION_MODELS,
   BGE_M3_ZEROSHOT_MODEL,
   ...SEMIF_JUDGE_MODELS,
