@@ -33,7 +33,8 @@ export function useTopicHighlights(articles) {
   const { settings, llamaActive, llm, runWithLlamaRn, stopBackgroundLlama } = useAi()
   const { readArticles } = useContext(FeedsContext)
   const isFocused = useIsFocused()
-  const keys = activeTopicKeys(settings.highlightTopics)
+  const suggested = settings.suggestedTopics ?? []
+  const keys = activeTopicKeys(settings.highlightTopics, suggested)
   const keysKey = keys.join(',')
   const enabled = !!settings.d1Downloaded && keys.length > 0
   const [scores, setScores] = useState(null)
@@ -79,7 +80,7 @@ export function useTopicHighlights(articles) {
             for (const article of batch) {
               if (shouldStop()) break
               const ask = missingKeys(article.id)
-              const res = await ctx.decide({ state: topicStateOf(article), questions: topicQuestions(ask) })
+              const res = await ctx.decide({ state: topicStateOf(article), questions: topicQuestions(ask, suggested) })
               cache[article.id] = { ...cache[article.id], ...topicScores(res?.answers, ask) }
               judged += 1
               // Show matches as they come in
@@ -108,7 +109,7 @@ export function useTopicHighlights(articles) {
     const map = new Map()
     if (!enabled || !scores) return map
     for (const a of articles) {
-      const labels = matchedTopicLabels(scores[a.id], keys)
+      const labels = matchedTopicLabels(scores[a.id], keys, suggested)
       if (labels.length > 0) map.set(a.id, labels)
     }
     return map

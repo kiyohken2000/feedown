@@ -72,3 +72,44 @@ describe('chat guard', () => {
     expect(guardContextParams('a'.repeat(20000)).n_batch).toBe(8192)
   })
 })
+
+import {
+  parseTopicSuggestions,
+  suggestedTopic,
+  buildTopicSuggestionMessages,
+  topicByKey,
+} from '../src/ai/decision/topics'
+
+describe('suggested topics', () => {
+  it('parses one topic per line, dropping numbering, bullets, quotes and preamble', () => {
+    const text = '以下がよく出てくる話題です：\n1. スマートフォン\n- 「生成AI」\n・ゲーム\n2) iPhone\nスマートフォン\n'
+    expect(parseTopicSuggestions(text)).toEqual(['スマートフォン', '生成AI', 'ゲーム', 'iPhone'])
+  })
+
+  it('accepts a comma-separated reply and caps at 8', () => {
+    expect(parseTopicSuggestions('a, b, c, d, e, f, g, h, i, j')).toHaveLength(8)
+    expect(parseTopicSuggestions('AI、セキュリティ')).toEqual(['AI', 'セキュリティ'])
+  })
+
+  it('drops labels that are too long to be a topic name', () => {
+    expect(parseTopicSuggestions('これはとても長い説明文で話題の名前ではありませんよね本当に')).toEqual([])
+  })
+
+  it('keeps the same key for the same label', () => {
+    expect(suggestedTopic('ゲーム').key).toBe(suggestedTopic('ゲーム').key)
+    expect(suggestedTopic('ゲーム').key).not.toBe(suggestedTopic('映画').key)
+    expect(suggestedTopic('ゲーム').question).toBe('この記事は「ゲーム」の話題ですか？')
+  })
+
+  it('looks up suggested topics next to the fixed ones', () => {
+    const s = [{ key: suggestedTopic('円安').key, label: '円安' }]
+    expect(topicByKey(s[0].key, s).label).toBe('円安')
+    expect(topicByKey('ai', s).label).toBe('AI')
+    expect(topicByKey(s[0].key)).toBeNull()
+  })
+
+  it('asks in the output language', () => {
+    expect(buildTopicSuggestionMessages(['t'], 'ja')[0].content).toMatch(/最大8個/)
+    expect(buildTopicSuggestionMessages(['t'], 'en')[0].content).toMatch(/at most 8/)
+  })
+})

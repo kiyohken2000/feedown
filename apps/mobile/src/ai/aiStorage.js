@@ -36,6 +36,9 @@ export const DEFAULT_AI_SETTINGS = {
   d1Downloaded: false,
   // Topic keys from ai/decision/topics.js (at most 3); empty = off
   highlightTopics: [],
+  // Topics the generation model suggested from the user's articles:
+  // [{ key, label }] (ai/decision/topics.js suggestedTopic)
+  suggestedTopics: [],
   // Check that the article answers a chat question before generating
   chatGuardEnabled: false,
 }

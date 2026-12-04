@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react'
+import React, { useState, useCallback, useContext, useEffect } from 'react'
 import {
   StatusBar,
   StyleSheet,
@@ -31,7 +31,16 @@ import {
 import { clearEmbeddings } from '../../ai/similar/embeddingStore'
 import { stopEmbedding } from '../../ai/similar/embedder'
 import { clearTopicScores } from '../../ai/decision/topicStore'
-import { HIGHLIGHT_TOPICS, MAX_HIGHLIGHT_TOPICS, activeTopicKeys } from '../../ai/decision/topics'
+import {
+  HIGHLIGHT_TOPICS,
+  MAX_HIGHLIGHT_TOPICS,
+  activeTopicKeys,
+  buildTopicSuggestionMessages,
+  parseTopicSuggestions,
+  suggestedTopic,
+} from '../../ai/decision/topics'
+import { stripThinkTags } from '../../ai/jsonOutput'
+import { FeedsContext } from '../../contexts/FeedsContext'
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return ''
@@ -224,7 +233,44 @@ export default function AiSettings() {
     }
   }, [d1Status, d1Gate, refreshD1Status, updateAiSettings])
 
-  const selectedTopics = activeTopicKeys(aiSettings.highlightTopics)
+  const suggestedTopics = aiSettings.suggestedTopics ?? []
+  const selectedTopics = activeTopicKeys(aiSettings.highlightTopics, suggestedTopics)
+
+  // Topics from the user's own articles: the generation model (summary model)
+  // reads recent titles and names the topics that come up often.
+  const { articles } = useContext(FeedsContext)
+  const [suggesting, setSuggesting] = useState(false)
+  const suggestTopics = useCallback(async () => {
+    if (!llm.isReady || llm.isGenerating || suggesting) return
+    const titles = articles.slice(0, 60).map((a) => a.title).filter(Boolean)
+    if (titles.length < 10) {
+      showErrorToast({ title: 'Not enough articles', body: 'Load more articles first' })
+      return
+    }
+    setSuggesting(true)
+    try {
+      llm.configure({ generationConfig: { temperature: 0.3, topP: 0.9, maxNewTokens: 160 } })
+      const text = await llm.generate(
+        buildTopicSuggestionMessages(titles, aiSettings.outputLanguage ?? 'ja'),
+      )
+      const labels = parseTopicSuggestions(stripThinkTags(text))
+      console.log(`[topics] suggested: ${labels.join(' / ')} (raw ${JSON.stringify(text)})`)
+      if (labels.length === 0) {
+        showErrorToast({ title: 'No topics found', body: 'Try again, or try another model' })
+        return
+      }
+      const next = labels.map((label) => ({ key: suggestedTopic(label).key, label }))
+      // Selections of topics that were not suggested again are dropped
+      await updateAiSettings({
+        suggestedTopics: next,
+        highlightTopics: activeTopicKeys(aiSettings.highlightTopics, next),
+      })
+    } catch (err) {
+      showErrorToast({ title: 'Could not suggest topics', body: err?.message ?? 'Try again later' })
+    } finally {
+      setSuggesting(false)
+    }
+  }, [llm, suggesting, articles, aiSettings.outputLanguage, aiSettings.highlightTopics, updateAiSettings])
   const toggleTopic = useCallback((key) => {
     if (selectedTopics.includes(key)) {
       updateAiSettings({ highlightTopics: selectedTopics.filter((k) => k !== key) })
@@ -629,32 +675,59 @@ export default function AiSettings() {
               Unread articles about these topics get a chip in the list. Pick up
               to {MAX_HIGHLIGHT_TOPICS}.
             </Text>
-            <View style={styles.languageOptions}>
-              {HIGHLIGHT_TOPICS.map((topic) => {
-                const isActive = selectedTopics.includes(topic.key)
-                return (
-                  <TouchableOpacity
-                    key={topic.key}
-                    style={[
-                      styles.languageButton,
-                      { borderColor: theme.border },
-                      isActive && styles.languageButtonActive,
-                    ]}
-                    onPress={() => toggleTopic(topic.key)}
-                    disabled={d1Downloading}
-                    accessibilityState={{ selected: isActive }}
-                  >
-                    <Text style={[
-                      styles.languageButtonText,
-                      { color: theme.text },
-                      isActive && styles.languageButtonTextActive,
-                    ]}>
-                      {topic.label}
-                    </Text>
-                  </TouchableOpacity>
-                )
-              })}
-            </View>
+            {[
+              { title: null, topics: HIGHLIGHT_TOPICS },
+              { title: 'From your feeds', topics: suggestedTopics.map((t) => suggestedTopic(t.label)) },
+            ].map((group) => (group.topics.length === 0 ? null : (
+              <View key={group.title ?? 'fixed'}>
+                {group.title && (
+                  <Text style={[styles.toggleDescription, { color: theme.textMuted, marginTop: 12, marginBottom: 8 }]}>
+                    {group.title}
+                  </Text>
+                )}
+                <View style={styles.languageOptions}>
+                  {group.topics.map((topic) => {
+                    const isActive = selectedTopics.includes(topic.key)
+                    return (
+                      <TouchableOpacity
+                        key={topic.key}
+                        style={[
+                          styles.languageButton,
+                          { borderColor: theme.border },
+                          isActive && styles.languageButtonActive,
+                        ]}
+                        onPress={() => toggleTopic(topic.key)}
+                        disabled={d1Downloading}
+                        accessibilityState={{ selected: isActive }}
+                      >
+                        <Text style={[
+                          styles.languageButtonText,
+                          { color: theme.text },
+                          isActive && styles.languageButtonTextActive,
+                        ]}>
+                          {topic.label}
+                        </Text>
+                      </TouchableOpacity>
+                    )
+                  })}
+                </View>
+              </View>
+            )))}
+
+            <TouchableOpacity
+              style={[styles.suggestButton, { borderColor: llm.isReady ? colors.primary : theme.border }]}
+              onPress={suggestTopics}
+              disabled={!llm.isReady || suggesting}
+            >
+              <Text style={[styles.suggestButtonText, { color: llm.isReady ? colors.primary : theme.textMuted }]}>
+                {suggesting ? 'Suggesting…' : suggestedTopics.length > 0 ? 'Suggest Again' : 'Suggest Topics from My Feeds'}
+              </Text>
+            </TouchableOpacity>
+            <Text style={[styles.modelHint, { color: theme.textMuted }]}>
+              {llm.isReady
+                ? 'The summary model reads your recent article titles and names the topics that come up often.'
+                : 'Turn on AI Summary and download a model to get topics from your feeds.'}
+            </Text>
 
             <View style={[styles.toggleRow, { marginTop: 16 }]}>
               <View style={{ flex: 1, paddingRight: 12 }}>
@@ -1034,6 +1107,14 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
   },
+  suggestButton: {
+    marginTop: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  suggestButtonText: { fontSize: fontSize.small, fontWeight: '600' },
   languageButtonActive: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
