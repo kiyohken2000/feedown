@@ -6,6 +6,7 @@ import store from 'utils/store'
 import 'utils/ignore'
 import { UserContextProvider } from './contexts/UserContext'
 import { FeedsContextProvider } from './contexts/FeedsContext'
+import { ReadLaterProvider } from './contexts/ReadLaterContext'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { AiProvider } from './contexts/AiContext'
 // Defines the background refresh task at module load (must run at startup)
@@ -42,9 +43,11 @@ export default function App() {
         <ThemeProvider>
           <UserContextProvider>
             <FeedsContextProvider>
-              <AiProvider>
-                <Router />
-              </AiProvider>
+              <ReadLaterProvider>
+                <AiProvider>
+                  <Router />
+                </AiProvider>
+              </ReadLaterProvider>
             </FeedsContextProvider>
           </UserContextProvider>
         </ThemeProvider>

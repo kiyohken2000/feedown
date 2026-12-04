@@ -8,6 +8,7 @@ import {
   Image,
   RefreshControl,
   ActivityIndicator,
+  Alert,
 } from 'react-native'
 import { useNavigation, useFocusEffect } from '@react-navigation/native'
 import { Dropdown } from 'react-native-element-dropdown'
@@ -22,6 +23,7 @@ import FeedIcon from '../../components/FeedIcon'
 import { loadBgSettings } from '../../utils/backgroundRefresh'
 import { keywordRanges, matchKeyword } from '../../utils/newArticleNotifications'
 import { useSimilarArticles } from '../../ai/similar/useSimilarArticles'
+import { useReadLater } from '../../contexts/ReadLaterContext'
 import { useTopicHighlights } from '../../ai/decision/useTopicHighlights'
 
 export default function Home() {
@@ -229,13 +231,40 @@ export default function Home() {
   }, [navigation])
 
   // Handle long press to mark as read
+  // Long-press: save for later (#28, also marks it read) or just mark read
+  const { isLater, addToLater, removeFromLater } = useReadLater()
   const handleLongPress = useCallback((article) => {
     const isRead = readArticles.has(article.id)
+    const later = isLater(article.id)
+    const buttons = [
+      later
+        ? {
+            text: 'Remove from Later',
+            onPress: () => {
+              removeFromLater(article.id)
+              showToast({ title: 'Removed', body: 'Removed from Later' })
+            },
+          }
+        : {
+            text: 'Read Later',
+            onPress: () => {
+              addToLater(article)
+              showToast({ title: 'Saved for later', body: article.title })
+            },
+          },
+    ]
     if (!isRead) {
-      markAsRead(article.id)
-      showToast({ title: 'Marked as read', body: article.title })
+      buttons.push({
+        text: 'Mark as Read',
+        onPress: () => {
+          markAsRead(article.id)
+          showToast({ title: 'Marked as read', body: article.title })
+        },
+      })
     }
-  }, [readArticles, markAsRead])
+    buttons.push({ text: 'Cancel', style: 'cancel' })
+    Alert.alert(article.title, null, buttons)
+  }, [readArticles, markAsRead, isLater, addToLater, removeFromLater])
 
   // Get relative time string
   const getRelativeTime = (dateString) => {

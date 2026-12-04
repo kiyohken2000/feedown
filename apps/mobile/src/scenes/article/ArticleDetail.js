@@ -13,6 +13,7 @@ import {
 import { useNavigation, useRoute } from '@react-navigation/native'
 import { colors, fontSize, getThemeColors } from '../../theme'
 import { FeedsContext } from '../../contexts/FeedsContext'
+import { useReadLater } from '../../contexts/ReadLaterContext'
 import { UserContext } from '../../contexts/UserContext'
 import { useTheme } from '../../contexts/ThemeContext'
 import ScreenTemplate from '../../components/ScreenTemplate'
@@ -81,6 +82,26 @@ export default function ArticleDetail() {
     detectedArticleLang !== targetLang
 
   const isFavorited = favoritedArticles.has(article.id)
+
+  // #28: opening an article takes it out of Later. If it was there, the
+  // button offers to put it back ("Keep for Later") for a read left halfway.
+  const { isLater, addToLater, removeFromLater } = useReadLater()
+  const [wasLater] = useState(() => isLater(article.id))
+  useEffect(() => {
+    if (wasLater) removeFromLater(article.id)
+    // Only on open: "Keep for Later" puts it back while the screen is shown
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [article.id])
+  const inLater = isLater(article.id)
+  const handleToggleLater = useCallback(() => {
+    if (inLater) {
+      removeFromLater(article.id)
+      showToast({ title: 'Removed', body: 'Removed from Later' })
+    } else {
+      addToLater(article)
+      showToast({ title: 'Saved', body: 'Waiting in the Later tab' })
+    }
+  }, [inLater, article, addToLater, removeFromLater])
 
   // Mark as read when screen opens
   useEffect(() => {
@@ -360,8 +381,21 @@ export default function ArticleDetail() {
               </TouchableOpacity>
             </View>
 
-            {/* Row 2: Reader Mode */}
+            {/* Row 2: Reader Mode and Later */}
             <View style={styles.bottomButtonRow}>
+              <TouchableOpacity
+                style={[
+                  styles.laterBottomButton,
+                  { backgroundColor: isDarkMode ? theme.card : colors.white },
+                  inLater && styles.laterBottomButtonActive,
+                ]}
+                onPress={handleToggleLater}
+                accessibilityLabel={inLater ? 'Remove from Later' : wasLater ? 'Keep for Later' : 'Read Later'}
+              >
+                <Text style={[styles.laterBottomButtonText, inLater && styles.bottomButtonTextActive]}>
+                  {inLater ? '✓ In Later' : wasLater ? '🕒 Keep for Later' : '🕒 Later'}
+                </Text>
+              </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.readerBottomButton, { flex: 1, backgroundColor: isDarkMode ? theme.card : colors.white }]}
                 onPress={handleReaderMode}
@@ -535,6 +569,23 @@ const styles = StyleSheet.create({
     fontSize: fontSize.normal,
     fontWeight: '600',
     color: colors.bluePrimary || '#007AFF',
+  },
+  laterBottomButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  laterBottomButtonActive: {
+    backgroundColor: colors.primary,
+  },
+  laterBottomButtonText: {
+    color: colors.primary,
+    fontSize: fontSize.middle,
+    fontWeight: '600',
   },
   visitBottomButton: {
     backgroundColor: colors.primary,

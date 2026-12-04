@@ -12,6 +12,7 @@ import {
 } from '../utils/supabase'
 import { createApiClientWithUrl } from '../utils/api'
 import { clearArticleCache } from '../utils/articleCache'
+import { clearReadLater } from '../utils/readLater'
 
 export const UserContext = createContext()
 
@@ -112,6 +113,7 @@ export const UserContextProvider = (props) => {
   const signOut = async () => {
     // The offline article list belongs to this account (#8)
     await clearArticleCache()
+    await clearReadLater()
     await clearAuthData()
     setUser(null)
   }
