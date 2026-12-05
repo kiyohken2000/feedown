@@ -93,13 +93,13 @@ d1 2B が一番よく当たり、ガードの20問は全問正解だった。特
 
 FeedOwn では、生成・翻訳・判定・埋め込みでモデルを分けている。判定は全部 d1 2B に寄せた。
 
-![On-Device AI の設定（Article Checks）](./1_settings_article_checks.png)
+![On-Device AI の設定（Article Checks）](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/2e1c2172-33fe-4a7f-b5c3-950f13351ecb.png)
 
 ### 1. 話題ハイライト（`noul` をまとめて聞く）
 
 設定で話題を最大3つ選ぶと、未読の記事のうち当てはまるものにチップが付く。話題は固定の12個に加えて、生成モデルが最近の記事のタイトルから提案したもの（「From your feeds」）からも選べる。アプリの中で文字を打ちたくないので、自由入力ではなくタップで選ぶ形にした。
 
-![話題ハイライト（Smartphones のチップ）](./2_topic_highlights.png)
+![話題ハイライト（Smartphones のチップ）](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/76d51089-2e9c-4152-9359-f036c4752565.png)
 
 作りのポイント:
 
@@ -114,15 +114,15 @@ FeedOwn では、生成・翻訳・判定・埋め込みでモデルを分けて
 1. **d1 2B が直近30件を1件ずつ話題に分ける**（`choice`。16の話題と「どれにも当てはまらない」）
 2. **2件以上ある話題だけ**、その話題の記事だけを生成モデルに渡して2〜3行でまとめる
 
-![記事一覧の上の入口](./3_article_list.png)
+![記事一覧の上の入口](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/9968709b-6cf0-430f-bce2-611e6ad8a221.png)
 
 生成モデルに渡すのは「同じ話題の数件」だけなので、分類は不要になる。1〜2B のモデルでも話題ごとのまとめになった。スクリーンショットのまとめは LFM3 1.7B で作った。
 
-![Today's Digest（PC & Hardware と Food）](./4_digest_pc_food.png)
+![Today's Digest（PC & Hardware と Food）](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/ba217e1f-f29d-4c75-9acd-aaaf1c33e657.png)
 
 もう1つの工夫が、**1件だけの話題は要約しない**こと。シミュレーターで LFM2.5 に1件の話題をまとめさせると、記事と逆のことや感想を書いた。1件の要約は記事の言い直しにしかならないので、タイトルだけを並べる。
 
-![1件の話題はタイトルだけ（AI・Security）](./5_digest_single_topics.png)
+![1件の話題はタイトルだけ（AI・Security）](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/3ddac58a-c554-419e-8c65-0bba0f8a7e0d.png)
 
 ### 3. 記事チャットのガード（答える前に `noul` で確かめる）
 
@@ -138,13 +138,13 @@ const res = await ctx.decide({
 if (res.answers.answer.noul < 0.35) reply('この記事には、その答えは書かれていないようです。')
 ```
 
-![バフェット氏の死去の記事に「死因は？」と聞いた](./7_chat_guard_refusal.png)
+![バフェット氏の死去の記事に「死因は？」と聞いた](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/a43495a6-6045-4ba7-928d-7d99e00d7525.png)
 
 この記事は死去の日付や Apple 株への投資の経緯は書いているが、死因は書いていない。ガードが無いと、小さいモデルは「老衰のため」のような答えを作りやすい質問だ。
 
 同じ記事で、書いてあることを聞けば普通に答える。
 
-![同じ記事に「バークシャーが Apple 株を買い始めたのはいつ？」と聞いた](./7b_chat_guard_answer.png)
+![同じ記事に「バークシャーが Apple 株を買い始めたのはいつ？」と聞いた](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/7b6aaed8-d42b-4a9d-9ac5-fcafc9291ca2.png)
 
 記事には「2016年から Apple 株の購入を開始した」とあり、ガードは通して、生成モデル（LFM3）が一文で答えた。何でも断るのではなく、記事に答えがあるかどうかで分けている。
 
@@ -158,9 +158,9 @@ if (res.answers.answer.noul < 0.35) reply('この記事には、その答えは�
 
 ストア版の Model Benchmark で測った（iPhone Air / iOS 27.2.1 / RAM 11.5GB）。
 
-![生成モデルのベンチマーク](./8_benchmark_generation.png)
+![生成モデルのベンチマーク](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/6751ab9f-990f-4588-8f51-62c0f0561d9b.png)
 
-![判定・翻訳・埋め込みのベンチマーク](./9_benchmark_decision.png)
+![判定・翻訳・埋め込みのベンチマーク](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/1eca16ed-b330-4db2-a5d3-6aa8cd4b866c.png)
 
 | モデル | 用途 | 読み込み | 結果 |
 |---|---|---|---|
@@ -183,7 +183,7 @@ if (res.answers.answer.noul < 0.35) reply('この記事には、その答えは�
 
 まとめを書いたのは LFM3 1.7B だ。シミュレーターで試したときは、LFM2.5 より記事を落とさず正確だったモデルでもある。それでも実際のフィードでは、次のような崩れが出た。
 
-![Smartphones（11件）のまとめ](./6_digest_smartphones.png)
+![Smartphones（11件）のまとめ](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/681892/a4e525ca-5a8b-4a5f-8d5f-b0b307d4eb63.png)
 
 - **指示を書き写す**: まとめの最後に「(2〜3行)」と出ている。プロンプトの「2〜3行の日本語で要約してください」をそのまま書いた
 - **前置きと日付を作る**: PC & Hardware のまとめが「**2025年**12月現在のニュース要約：」で始まる（上の画像）。年も違う
