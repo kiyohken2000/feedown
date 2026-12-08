@@ -147,6 +147,19 @@ export const LFM3_1_7B_MODEL = {
   runtime: 'completion',
 }
 
+// LFM2.5 1.2B tuned for Japanese (LiquidAI). Same size class as the default
+// executorch LFM2.5 1.2B; no executorch export exists, so it runs on
+// llama.rn. Model card: temperature 0.1, top_k 50, repeat penalty 1.05.
+export const LFM2_5_1_2B_JP_MODEL = {
+  id: 'LFM2.5-1.2B-JP-Q4_K_M',
+  displayName: 'LFM2.5 1.2B JP Q4_K_M',
+  url: 'https://huggingface.co/LiquidAI/LFM2.5-1.2B-JP-GGUF/resolve/main/LFM2.5-1.2B-JP-Q4_K_M.gguf',
+  expectedBytes: 730_895_296,
+  minDeviceRamBytes: RAM_TIER.TIER_4GB,
+  sampling: { temperature: 0.1, top_k: 50, penalty_repeat: 1.05 },
+  runtime: 'completion',
+}
+
 // Gemma 4 E2B as a stronger generation candidate for 8 GB+ phones. 3.1 GB
 // (per-layer embeddings make the file large for a "2B"); it ran out of
 // memory on iPhone 13 mini (4 GB) in the earlier PoC. Sampling: Google's

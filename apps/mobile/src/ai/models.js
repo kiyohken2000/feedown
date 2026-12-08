@@ -1,6 +1,6 @@
 import { Platform } from 'react-native'
 import { models } from 'react-native-executorch'
-import { RAM_TIER, LFM3_1_7B_MODEL } from './llama/models'
+import { RAM_TIER, LFM2_5_1_2B_JP_MODEL, LFM3_1_7B_MODEL } from './llama/models'
 
 // executorchModel = { modelPath, tokenizerPath, tokenizerConfigPath } as
 // remote URLs from the react-native-executorch 1.0 registry (v1.0.0 exports,
@@ -43,6 +43,17 @@ export const FEEDOWN_LLM_MODELS = [
     recommendation: 'candidate',
     features: ['summary'],
     notes: 'Newer LFM generation (llama.rn). Follows instructions on long input better.',
+    maxInputChars: 5000,
+    minDeviceRamBytes: RAM_TIER.TIER_4GB,
+  },
+  {
+    id: 'lfm2_5_1_2b_jp',
+    engine: 'llama_rn',
+    llamaModel: LFM2_5_1_2B_JP_MODEL,
+    displayName: 'LFM 2.5 - 1.2B JP',
+    recommendation: 'candidate',
+    features: ['summary'],
+    notes: 'Tuned for Japanese (llama.rn).',
     maxInputChars: 5000,
     minDeviceRamBytes: RAM_TIER.TIER_4GB,
   },
