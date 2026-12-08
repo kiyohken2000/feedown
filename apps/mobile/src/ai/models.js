@@ -4,7 +4,6 @@ import {
   RAM_TIER,
   canRunOnDevice,
   LFM2_5_1_2B_INSTRUCT_MODEL,
-  LFM2_5_1_2B_JP_MODEL,
   LFM3_1_7B_MODEL,
 } from './llama/models'
 
@@ -62,17 +61,6 @@ export const FEEDOWN_LLM_MODELS = [
     recommendation: 'candidate',
     features: ['summary'],
     notes: 'Newer LFM generation (llama.rn). Follows instructions on long input better.',
-    maxInputChars: 5000,
-    minDeviceRamBytes: RAM_TIER.TIER_4GB,
-  },
-  {
-    id: 'lfm2_5_1_2b_jp',
-    engine: 'llama_rn',
-    llamaModel: LFM2_5_1_2B_JP_MODEL,
-    displayName: 'LFM 2.5 - 1.2B JP',
-    recommendation: 'candidate',
-    features: ['summary'],
-    notes: 'Tuned for Japanese (llama.rn).',
     maxInputChars: 5000,
     minDeviceRamBytes: RAM_TIER.TIER_4GB,
   },
