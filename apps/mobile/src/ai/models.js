@@ -46,19 +46,6 @@ export const FEEDOWN_LLM_MODELS = [
     maxInputChars: 5000,
     minDeviceRamBytes: RAM_TIER.TIER_4GB,
   },
-  // Dev only: LFM3 on executorch, to compare with the llama.rn entry above.
-  // XNNPACK (CPU) so it also runs on the simulator.
-  ...(__DEV__
-    ? [{
-      id: 'lfm3_1_7b_executorch',
-      executorchModel: models.llm.LFM3_1_7B.XNNPACK_8DA4W,
-      displayName: 'LFM 3 - 1.7B (executorch, dev)',
-      recommendation: 'candidate',
-      features: ['summary'],
-      notes: 'Dev comparison with the llama.rn LFM3.',
-      maxInputChars: 5000,
-    }]
-    : []),
   {
     id: 'qwen3_0_6b_quantized',
     executorchModel: models.llm.QWEN3_0_6B.XNNPACK_8DA4W,
