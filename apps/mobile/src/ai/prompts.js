@@ -131,7 +131,8 @@ Write all values in ${langName}. Output JSON only, no code block:
   ]
 }
 
-export function buildChatMessagesForGenerate(articleCtx, chatHistory) {
+export function buildChatMessagesForGenerate(articleCtx, chatHistory, outputLanguage = 'ja') {
+  const langName = getLanguageName(outputLanguage)
   const publishedStr = articleCtx.publishedAt
     ? new Date(articleCtx.publishedAt).toLocaleDateString('en-US')
     : 'unknown'
@@ -144,6 +145,7 @@ Rules:
 - Distinguish between what the article states as fact vs opinion or speculation
 - Keep answers concise and focused
 - Do not make up or infer information not present in the article
+- Answer in ${langName}, whatever the language of the article or the question
 
 Article:
 Title: ${articleCtx.title}

@@ -34,6 +34,33 @@ const STRUCTURED_GENERATION_CONFIG = {
   repetitionPenalty: 1.05,
 }
 
+// JSON Schemas for executorch 1.0 constrained sampling: the model can only
+// emit JSON of the shape parseSummaryOutput / parseSignalsOutput read
+// (jsonOutput.js). Item length is capped so a repetition loop inside a
+// string closes instead of running to maxNewTokens. jsonOutput.js still
+// repairs and retries in case the constraint is off (llama.rn models, or a
+// tokenizer it can't handle).
+const ITEM = { type: 'string', minLength: 1, maxLength: 300 }
+const SUMMARY_SCHEMA = {
+  type: 'object',
+  properties: {
+    summary: { type: 'array', items: ITEM, minItems: 1, maxItems: 5 },
+    caveats: { type: 'array', items: ITEM, maxItems: 3 },
+  },
+  required: ['summary', 'caveats'],
+  additionalProperties: false,
+}
+const SIGNALS_SCHEMA = {
+  type: 'object',
+  properties: {
+    facts: { type: 'array', items: ITEM, maxItems: 3 },
+    claims: { type: 'array', items: ITEM, maxItems: 3 },
+    quotes: { type: 'array', items: ITEM, maxItems: 3 },
+  },
+  required: ['facts', 'claims', 'quotes'],
+  additionalProperties: false,
+}
+
 // Chat keeps a more conversational sampling — JSON-style determinism
 // would make replies feel robotic.
 const CHAT_GENERATION_CONFIG = {
@@ -284,7 +311,7 @@ export function useArticleAi(article, readerContent = null) {
   }
 
   const startChatGenerate = (history) => {
-    const messages = buildChatMessagesForGenerate(articleCtx, history)
+    const messages = buildChatMessagesForGenerate(articleCtx, history, settings.outputLanguage ?? 'ja')
     pendingRef.current = { feature: 'chat', articleCtx }
     llm.configure({ generationConfig: CHAT_GENERATION_CONFIG })
     llm.generate(messages).catch((err) => {
@@ -418,7 +445,7 @@ export function useArticleAi(article, readerContent = null) {
       retrying: false,
       retryingShort: false,
     }
-    llm.configure({ generationConfig: STRUCTURED_GENERATION_CONFIG })
+    llm.configure({ generationConfig: STRUCTURED_GENERATION_CONFIG, jsonSchema: SUMMARY_SCHEMA })
     llm.generate(messages).catch((err) => {
       handleSummaryGenerateError(err, perspective, outputLanguage)
     })
@@ -456,7 +483,7 @@ export function useArticleAi(article, readerContent = null) {
         articleCtx: shorterCtx,
         messages: shorterMessages,
       }
-      llm.configure({ generationConfig: STRUCTURED_GENERATION_CONFIG })
+      llm.configure({ generationConfig: STRUCTURED_GENERATION_CONFIG, jsonSchema: SUMMARY_SCHEMA })
       llm.generate(shorterMessages).catch((err2) => {
         console.warn(
           `[ai] generateSummary short-retry FAILED err=${err2?.message ?? err2}`,
@@ -508,7 +535,7 @@ export function useArticleAi(article, readerContent = null) {
 
     const messages = buildSignalsMessages(articleCtx, outputLanguage)
     pendingRef.current = { feature: 'signals', articleCtx, messages, outputLanguage, retrying: false }
-    llm.configure({ generationConfig: STRUCTURED_GENERATION_CONFIG })
+    llm.configure({ generationConfig: STRUCTURED_GENERATION_CONFIG, jsonSchema: SIGNALS_SCHEMA })
     llm.generate(messages).catch((err) => {
       console.warn('LLM signals generate failed:', err)
       if (pendingRef.current?.feature !== 'signals') return
