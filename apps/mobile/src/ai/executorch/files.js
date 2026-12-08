@@ -1,33 +1,21 @@
-// On-disk helpers for executorch model files (react-native-executorch 0.11
-// new API).
+// On-disk helpers for executorch model files (react-native-executorch 1.0).
 //
-// The new fetcher only exposes download(): there is no size / delete /
-// "is it downloaded" API. cachePathFor() below mirrors the fetcher's private
-// cachePathFor() (src/fetcher/fetcher.ts in 0.11.0) so we can stat and unlink
-// the same files. Re-check it when bumping react-native-executorch.
+// The fetcher only exposes download(): there is no size / delete / "is it
+// downloaded" API. getResourceCachePath() (public since 1.0.0) gives the path
+// download() writes a URL to, so we can stat and unlink the same files.
 
 import { Platform } from 'react-native'
 import RNBlobUtil from 'react-native-blob-util'
+import { getResourceCachePath } from 'react-native-executorch'
 
+// Same as the fetcher's RNE_DIRECTORY (src/fetcher/fetcher.ts in 1.0.0)
 const RNE_DIRECTORY =
   Platform.OS === 'android'
     ? `${RNBlobUtil.fs.dirs.SDCardDir || RNBlobUtil.fs.dirs.DocumentDir}/react-native-executorch`
     : `${RNBlobUtil.fs.dirs.DocumentDir}/react-native-executorch`
 
-// djb2, byte-for-byte the same as the fetcher's (including the XOR variant).
-function djb2(s) {
-  let h = 5381
-  for (let i = 0; i < s.length; i += 1) {
-    // eslint-disable-next-line no-bitwise
-    h = (((h << 5) + h) ^ s.charCodeAt(i)) >>> 0
-  }
-  return h
-}
-
 export function cachePathFor(url) {
-  const urlWithoutQuery = url.split('?')[0]
-  const basename = urlWithoutQuery.split('/').pop() || 'model'
-  return `${RNE_DIRECTORY}/${djb2(urlWithoutQuery)}_${basename}`
+  return getResourceCachePath(url)
 }
 
 export function modelUrls(executorchModel) {
@@ -69,26 +57,25 @@ export async function deleteModelFiles(executorchModel, keepUrls = []) {
   )
 }
 
-// Removes files written by the 0.9 / legacy resource fetcher
-// (react-native-executorch-expo-resource-fetcher). It stored URL-derived
-// names ("huggingface.co_software-mansion_...") in
-// <documentDirectory>/react-native-executorch/; the new fetcher prefixes every
-// file with "<djb2>_". On iOS both share the directory, so only
-// non-prefixed entries are removed. Returns the number of entries deleted.
-export async function removeLegacyModelFiles() {
-  // expo-file-system's documentDirectory and RNBlobUtil's DocumentDir are the
-  // same app Documents dir (Android: internal files dir).
-  const legacyDir = `${RNBlobUtil.fs.dirs.DocumentDir}/react-native-executorch`
-  let entries
-  try {
-    entries = await RNBlobUtil.fs.ls(legacyDir)
-  } catch (e) {
-    console.log(`[ai] legacy model dir not readable (${legacyDir}): ${e?.message ?? e}`)
-    return 0
+// Deletes every file in the executorch cache directories: the 0.11 files
+// ("<djb2>_name", now at different paths because 1.0 moved the registry to
+// v1.0.0 URLs) and anything left by the 0.9 / legacy fetcher
+// ("huggingface.co_..." names in <DocumentDir>/react-native-executorch).
+// Only run from the one-time store migration, before any 1.0 download, so no
+// current file is caught. Returns the number of entries deleted.
+export async function removeAllModelFiles() {
+  const dirs = [...new Set([RNE_DIRECTORY, `${RNBlobUtil.fs.dirs.DocumentDir}/react-native-executorch`])]
+  let removed = 0
+  for (const dir of dirs) {
+    let entries
+    try {
+      entries = await RNBlobUtil.fs.ls(dir)
+    } catch (e) {
+      console.log(`[ai] model dir not readable (${dir}): ${e?.message ?? e}`)
+      continue
+    }
+    await Promise.all(entries.map((name) => RNBlobUtil.fs.unlink(`${dir}/${name}`).catch(() => {})))
+    removed += entries.length
   }
-  const legacy = entries.filter((name) => !/^\d+_/.test(name))
-  await Promise.all(
-    legacy.map((name) => RNBlobUtil.fs.unlink(`${legacyDir}/${name}`).catch(() => {})),
-  )
-  return legacy.length
+  return removed
 }

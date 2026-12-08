@@ -3,25 +3,15 @@ import { models } from 'react-native-executorch'
 import { RAM_TIER, LFM3_1_7B_MODEL } from './llama/models'
 
 // executorchModel = { modelPath, tokenizerPath, tokenizerConfigPath } as
-// remote URLs (react-native-executorch 0.11 new API, v0.11.0 exports).
+// remote URLs from the react-native-executorch 1.0 registry (v1.0.0 exports,
+// ExecuTorch 1.6).
 // XNNPACK 8da4w everywhere except Gemma, matching the 0.9 / legacy picks.
 //
 // Context lengths of the v0.11.0 exports (get_max_context_len):
-//   LFM2.5 1.2B / 350M: 16384, Qwen3: 8192, Qwen3.5: 2048 (same as 0.9).
+//   LFM2.5 1.2B / 350M: 16384, Qwen3: 8192.
 //
-// Qwen3.5 is not in the 0.11 registry, but v0.11.0 files exist on the hub.
-const QWEN3_5_BASE_URL =
-  'https://huggingface.co/software-mansion/react-native-executorch-qwen-3.5/resolve/v0.11.0'
-const QWEN3_5_0_8B_XNNPACK_8DA4W = {
-  modelPath: `${QWEN3_5_BASE_URL}/0_8b/xnnpack/qwen_3_5_0_8b_xnnpack_8da4w.pte`,
-  tokenizerPath: `${QWEN3_5_BASE_URL}/0_8b/tokenizer.json`,
-  tokenizerConfigPath: `${QWEN3_5_BASE_URL}/0_8b/tokenizer_config.json`,
-}
-const QWEN3_5_2B_XNNPACK_8DA4W = {
-  modelPath: `${QWEN3_5_BASE_URL}/2b/xnnpack/qwen_3_5_2b_xnnpack_8da4w.pte`,
-  tokenizerPath: `${QWEN3_5_BASE_URL}/2b/tokenizer.json`,
-  tokenizerConfigPath: `${QWEN3_5_BASE_URL}/2b/tokenizer_config.json`,
-}
+// Qwen3.5 (0.8B / 2B) was dropped in 1.0.19: it is not in the 1.0 registry
+// and its hub repo has no v1.0.0 (ExecuTorch 1.6) exports.
 
 export const FEEDOWN_DEFAULT_LLM_ID = 'lfm2_5_1_2b_instruct_quantized'
 export const MODEL_DEFINITION_VERSION = '1'
@@ -73,24 +63,6 @@ export const FEEDOWN_LLM_MODELS = [
     features: ['summary'],
     notes: 'Higher quality, higher memory usage.',
     maxInputChars: 5000,
-  },
-  {
-    id: 'qwen3_5_0_8b_quantized',
-    executorchModel: QWEN3_5_0_8B_XNNPACK_8DA4W,
-    displayName: 'Qwen 3.5 - 0.8B',
-    recommendation: 'candidate',
-    features: ['summary'],
-    notes: 'Newer Qwen generation. Better instruction following at small size.',
-    maxInputChars: 4500,
-  },
-  {
-    id: 'qwen3_5_2b_quantized',
-    executorchModel: QWEN3_5_2B_XNNPACK_8DA4W,
-    displayName: 'Qwen 3.5 - 2B',
-    recommendation: 'candidate',
-    features: ['summary'],
-    notes: 'Newer Qwen generation. Highest quality option, more memory.',
-    maxInputChars: 5500,
   },
   {
     id: 'lfm2_5_350m_quantized',

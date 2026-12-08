@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-// TTS: uncomment to re-enable (needs porting to the 0.11 new API first)
+// TTS: needs porting to the new API first (the /legacy subpath is gone in 1.0)
 /*
 import {
   // useTextToSpeech,
@@ -41,24 +41,46 @@ import {
   deleteModelFiles,
   getDownloadedBytes,
   modelUrls,
-  removeLegacyModelFiles,
+  removeAllModelFiles,
 } from '../ai/executorch/files'
 
-// Bumped when the on-disk executorch model files change format. 2 = the
-// react-native-executorch 0.11 new-API exports (v0.11.0), which replace the
-// 0.9 / legacy files: those are deleted and every model must be downloaded
-// again, so downloadedModelIds is cleared and auto-load is turned off.
-const EXECUTORCH_STORE_VERSION = 2
+// Bumped when the on-disk executorch model files change. 2 = the
+// react-native-executorch 0.11 new-API exports; 3 = 1.0.0, whose registry
+// points at v1.0.0 URLs (ExecuTorch 1.6), so files land at new paths. The old
+// files are deleted and every model must be downloaded again, so
+// downloadedModelIds is cleared and auto-load is turned off.
+const EXECUTORCH_STORE_VERSION = 3
 
 async function migrateExecutorchStore(loaded) {
   if (loaded.executorchStoreVersion === EXECUTORCH_STORE_VERSION) return loaded
-  const removed = await removeLegacyModelFiles()
-  console.log(`[ai] executorch store → v${EXECUTORCH_STORE_VERSION}: removed ${removed} legacy files`)
+  const removed = await removeAllModelFiles()
+  console.log(`[ai] executorch store → v${EXECUTORCH_STORE_VERSION}: removed ${removed} old files`)
+  // llama.rn models (LFM3) keep their GGUF files in another directory
+  const keptIds = (loaded.downloadedModelIds ?? []).filter(
+    (id) => engineOf(getModelById(id)) === 'llama_rn',
+  )
   const next = {
     ...loaded,
     executorchStoreVersion: EXECUTORCH_STORE_VERSION,
-    downloadedModelIds: [],
-    downloadEnabled: false,
+    downloadedModelIds: keptIds,
+    downloadEnabled: loaded.downloadEnabled === true && keptIds.includes(loaded.selectedModelId),
+  }
+  await saveAiSettings(next)
+  return next
+}
+
+// A model taken out of FEEDOWN_LLM_MODELS (Qwen3.5 in 1.0.19) falls back to
+// the default, so the settings screen and downloads don't point at it
+async function dropRemovedModels(loaded) {
+  const known = (loaded.downloadedModelIds ?? []).filter((id) => getModelById(id))
+  const selectedKnown = !loaded.selectedModelId || getModelById(loaded.selectedModelId)
+  if (selectedKnown && known.length === (loaded.downloadedModelIds ?? []).length) return loaded
+  const next = {
+    ...loaded,
+    downloadedModelIds: known,
+    ...(selectedKnown
+      ? {}
+      : { selectedModelId: FEEDOWN_DEFAULT_LLM_ID, downloadEnabled: known.includes(FEEDOWN_DEFAULT_LLM_ID) }),
   }
   await saveAiSettings(next)
   return next
@@ -93,6 +115,7 @@ export function AiProvider({ children }) {
   useEffect(() => {
     getAiSettings()
       .then(migrateExecutorchStore)
+      .then(dropRemovedModels)
       .then((loaded) => {
         setSettings(loaded)
         setInitialized(true)

@@ -1,4 +1,4 @@
-// Stateless LLM hook on top of the react-native-executorch 0.11 new API.
+// Stateless LLM hook on top of the react-native-executorch new API (1.0).
 //
 // Returns the same shape the app used from the legacy `useLLM` hook
 // (isReady / isGenerating / response / error / downloadProgress /
@@ -21,7 +21,7 @@ import RNBlobUtil from 'react-native-blob-util'
 import { scheduleOnRN } from 'react-native-worklets'
 import { download, llm as rneLlm, wrapAsync } from 'react-native-executorch'
 
-const { createLLMRunner, createChatPreprocessor, parseTokenizerConfig } = rneLlm
+const { createLLMRunner, createChatPreprocessor, parseTokenizerConfig, compileJsonSchemaConstraints } = rneLlm
 
 // Upper bound per call so a model stuck in a repetition loop can't run all
 // the way to the end of a 16k context. Large enough for the LFM translation
@@ -32,7 +32,7 @@ const DEFAULT_MAX_NEW_TOKENS = 2048
 // and its default chunk is the model's whole max_seq_len (2048 for LFM2.5):
 // one forward over an article-sized chat prompt took 13 s on iPhone 13 mini,
 // during which Stop did nothing. Exports whose forward takes fewer tokens
-// (Qwen3.5: 1, LFM2.5 MLX: 65) reject a larger prefillLen; for those
+// (LFM2.5 MLX: 65; Qwen3.5 took 1) reject a larger prefillLen; for those
 // the engine falls back to the model default (see generate).
 const PREFILL_CHUNK_TOKENS = 256
 
@@ -99,7 +99,17 @@ export function useExecutorchLLM({ model, preventLoad = false }) {
           preprocessor.dispose()
           return
         }
-        engine = { runner, preprocessor, stopTokens, prefillLen: PREFILL_CHUNK_TOKENS }
+        engine = {
+          runner,
+          preprocessor,
+          stopTokens,
+          prefillLen: PREFILL_CHUNK_TOKENS,
+          tokenizerPath: local.tokenizerPath,
+          tokenizerConfigPath: local.tokenizerConfigPath,
+          // schema JSON → Promise of the compiled constraints, or null when
+          // this tokenizer can't be constrained
+          schemas: new Map(),
+        }
         engineRef.current = engine
         setIsReady(true)
       } catch (e) {
@@ -133,9 +143,30 @@ export function useExecutorchLLM({ model, preventLoad = false }) {
 
   // Replaces (not merges) the sampling config for the following generate
   // calls. Same field names as the legacy generationConfig (temperature,
-  // topP, minP, repetitionPenalty).
-  const configure = useCallback(({ generationConfig } = {}) => {
+  // topP, minP, repetitionPenalty). `jsonSchema` constrains sampling so the
+  // output can only be JSON matching it (executorch 1.0; llama.rn ignores it).
+  const jsonSchemaRef = useRef(null)
+  const configure = useCallback(({ generationConfig, jsonSchema } = {}) => {
     genConfigRef.current = { ...(generationConfig ?? {}) }
+    jsonSchemaRef.current = jsonSchema ?? null
+  }, [])
+
+  // Compiled once per engine and schema (it reads the whole tokenizer)
+  const constraintsFor = useCallback(async (engine, schema) => {
+    const key = JSON.stringify(schema)
+    if (!engine.schemas.has(key)) {
+      engine.schemas.set(
+        key,
+        compileJsonSchemaConstraints(schema, {
+          tokenizerPath: engine.tokenizerPath,
+          tokenizerConfigPath: engine.tokenizerConfigPath,
+        }).catch((e) => {
+          console.warn('[executorch] JSON schema not usable, generating unconstrained:', e?.message ?? e)
+          return null
+        }),
+      )
+    }
+    return engine.schemas.get(key)
   }, [])
 
   const onToken = useCallback((token) => {
@@ -151,8 +182,13 @@ export function useExecutorchLLM({ model, preventLoad = false }) {
       setResponse('')
       setIsGenerating(true)
       lastStatsRef.current = null
-      const { enableThinking, ...sampling } = genConfigRef.current
+      const { enableThinking: thinkingSetting, ...sampling } = genConfigRef.current
+      const schema = jsonSchemaRef.current
       const run = (async () => {
+        const compiled = schema && !engine.constraintsBroken ? await constraintsFor(engine, schema) : null
+        // A constrained reply has to start with "{", so reasoning models
+        // (Qwen3) get no room for <think>: turn thinking off instead
+        const enableThinking = compiled && thinkingSetting === undefined ? false : thinkingSetting
         engine.runner.reset()
         const prompt = engine.preprocessor.process(messages, messages.length, {
           addGenPrompt: true,
@@ -160,21 +196,34 @@ export function useExecutorchLLM({ model, preventLoad = false }) {
         })
         engine.preprocessor.clear()
         const config = { maxNewTokens: DEFAULT_MAX_NEW_TOKENS, ...sampling }
+        const runOnce = () => {
+          const genConfig = engine.prefillLen ? { ...config, prefillLen: engine.prefillLen } : { ...config }
+          // A fresh callback per generation: it tracks the bytes emitted so far
+          if (compiled && !engine.constraintsBroken) genConfig.constraints = compiled.forGeneration()
+          return generateAsync(engine.runner, prompt, genConfig, engine.stopTokens, onToken)
+        }
         let result
         try {
-          result = await generateAsync(
-            engine.runner,
-            prompt,
-            engine.prefillLen ? { ...config, prefillLen: engine.prefillLen } : config,
-            engine.stopTokens,
-            onToken,
-          )
+          result = await runOnce()
         } catch (e) {
-          if (!engine.prefillLen || !/prefillLen/.test(e?.message ?? '')) throw e
-          // This export's forward takes fewer tokens per call; use its default.
-          engine.prefillLen = undefined
+          if (engine.prefillLen && /prefillLen/.test(e?.message ?? '')) {
+            // This export's forward takes fewer tokens per call; use its default.
+            engine.prefillLen = undefined
+          } else if (compiled && !engine.constraintsBroken) {
+            // The sampler found no valid token, or the callback could not run
+            // on the worklet: drop the constraint for this model and retry
+            // (jsonOutput.js still repairs unconstrained output)
+            console.warn('[executorch] JSON schema constraint failed, retrying unconstrained:', e?.message ?? e)
+            engine.constraintsBroken = true
+          } else {
+            throw e
+          }
+          setResponse('')
           engine.runner.reset()
-          result = await generateAsync(engine.runner, prompt, config, engine.stopTokens, onToken)
+          result = await runOnce()
+        }
+        if (compiled) {
+          console.log(`[executorch] JSON schema constraint ${engine.constraintsBroken ? 'off (failed)' : 'on'}`)
         }
         const { text, stats } = result
         lastStatsRef.current = stats
@@ -192,7 +241,7 @@ export function useExecutorchLLM({ model, preventLoad = false }) {
         setIsGenerating(false)
       }
     },
-    [onToken],
+    [onToken, constraintsFor],
   )
 
   const interrupt = useCallback(() => {
