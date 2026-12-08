@@ -63,6 +63,23 @@
 
 進捗と「見送り（⏸）」の判断をここに残す。⏸ は**恒久却下ではなく、そのセッションでの優先度判断による保留**。再開時はこの記録を読んでから着手/再判断すること。
 
+### 2026-12-08 セッション（1.0.19 の準備）
+
+- **1.0.19 に入れるものを実装した**（コードのみ。シミュレーターと実機での確認はまだ）:
+  - **executorch 1.0.0**: `react-native-executorch` を 1.0.0 に上げた。`files.js` の保存先の計算は `getResourceCachePath` に置き換えた。`EXECUTORCH_STORE_VERSION` を 3 に上げ、移行のときに `react-native-executorch` フォルダの中を全部消す（`removeAllModelFiles`）。LFM3（llama.rn）は GGUF の置き場所が別なので、ダウンロード済みのまま残す。
+  - **Qwen3.5 を外した**（ユーザー決定: 動かないなら外すだけでよい）。1.0.0 用のファイルが無く、1.6 で動くかを確かめる手段がビルド前に無いので、確かめずに外した。選んでいた人は起動時に既定の LFM2.5 1.2B に戻る（`dropRemovedModels`）。
+  - **JSON Schema の縛り**: 要約とシグナルだけ（`useArticleAi.js` の `SUMMARY_SCHEMA`・`SIGNALS_SCHEMA`）。`useExecutorchLLM` の `configure({ jsonSchema })` で受け、モデルごと・スキーマごとに 1 回だけ組み立てる。縛ると `<think>` を出せないので、Qwen3 は縛るときに思考を切る。縛った生成が失敗したら、そのモデルでは縛りをやめて縛らずに生成し直す。`jsonOutput.js` の修復と再試行は残した。llama.rn（LFM3）は縛らない。
+    - Node で 1.0.0 の縛りのコードに LFM2.5 の tokenizer を読ませて確かめた: 組み立て 158 ms、1 トークンあたり平均 0.9 ms（最大 4.4 ms）。日本語の要約 JSON を最後まで通し、閉じた後は終わりのトークンしか許さない。
+  - **記事チャットの出力言語**: `buildChatMessagesForGenerate` に出力言語を渡し、ルールに「Answer in <言語>, whatever the language of the article or the question」を足した。
+  - **#33 画像保存**: 下の #33 を参照。
+- **手順 5 の「ダイジェストも」は誤り**: #29 の話題ごとのまとめ（`decision/digest.js` の `topicSummaryMessages`）は JSON ではなく素の文章で、話題分けは `decide()` なので、JSON Schema の対象外。
+- **ビルド前に確かめること**（シミュレーター、できれば 13 mini と iPhone Air）:
+  - executorch: 起動時の移行（古いファイルが消えること、LFM3 が残ること）、モデルのダウンロードし直し、要約・シグナル・記事チャット・#29 のまとめ、ベンチ画面、llama.rn との切り替え。
+  - 縛り: ログに `[executorch] JSON schema constraint on` が出ること。`off (failed)` が出たら、ワークレットに縛りの関数を渡せていない。
+  - チャットの言語: 英語の記事に日本語で質問する、日本語の記事で出力言語を英語にする。LFM2.5 と LFM3 で。
+  - #33: 下の「検証」。
+- **1.0.19 のストアの文言**（案。提出前にユーザーと決める）: 記事の画像の保存、要約の安定（JSON Schema）、チャットが出力言語で答える、Qwen3.5 の削除、全モデルのダウンロードし直しが要ること。
+
 ### 2026-12-05 セッション（1.0.18 を出荷）
 
 - **1.0.18 として出荷した**: #25、#28、#29、#30、#32、汎用 LLM の LFM3 1.7B（llama.rn）、ベンチマーク画面の分割（Model Benchmark と Benchmark Lab）、llama.rn 0.13.0-rc.13 をまとめた。iOS は buildNumber 25、Android は versionCode 26。2026-12-05 に iOS・Android ともストアで公開された。
@@ -79,13 +96,13 @@
   - 直し方の案: プロンプトを「2〜3 文」にし、前置き・日付・見出し・箇条書きを書かないよう指示する。出力の後処理で、末尾の「(2〜3行)」のような括弧書きと、先頭の「〜要約：」「以下の通りです」の行を削る。1 つの話題で渡す記事を最大 8 件ほどにする。LFM2.5 と LFM3 の両方で確かめる。
   - 2 件の話題（Food）は前置きも無く正確にまとまった。1 件の話題をタイトルだけにする設計は狙いどおり。
   - 話題分けの間違いも 1 件あった: カメラの α7 のハックの記事が「AI」に入った（「アプリ」「ハック」に引っ張られたと思われる）。今のところ直す対象にはしない。
-- **次にやること: 記事チャットの返答を出力言語に従わせる**（2026-12-06 にコードで確認）。`src/ai/prompts.js` の `buildChatMessagesForGenerate` はシステムプロンプトに出力言語を入れていないため、返答の言語がモデル任せになる（質問や記事の言語に引っ張られる）。クイック質問・入力欄のヒント・空のときの見出し・#30 の断りの文は設定どおり。直し方: 要約と同じく `getLanguageName(outputLanguage)` でルールに「Answer in <言語>」を足し、`useArticleAi.js` から `settings.outputLanguage` を渡す。英語の記事に日本語で質問する場合と、日本語の記事で出力言語を英語にした場合を、LFM2.5 と LFM3 で確かめる。
-- **次にやること: react-native-executorch を 1.0.0 に上げる**（2026-12-08 に npm のパッケージと HF で確認。1.0.0 は 2026-12-07 公開、中身は ExecuTorch 1.6）。アプリが使う API（`download`・`wrapAsync`・`createLLMRunner`・`createChatPreprocessor`・`parseTokenizerConfig`）は 0.11.1 から変わっていない。peer deps（RN ≥0.83、worklets <0.14、blob-util、background-downloader）は今のままで満たす。上げて得をするのは JSON Schema で出力を縛る生成（#1668）で、要約・シグナル・#29 のダイジェストの JSON 崩れと直し用プロンプトの再試行が減る見込み（executorch のモデルだけ。小さいモデルほど効く）。モデルの取り直しは問題にしない。手順:
+- **（2026-12-08 に実装済み）次にやること: 記事チャットの返答を出力言語に従わせる**（2026-12-06 にコードで確認）。`src/ai/prompts.js` の `buildChatMessagesForGenerate` はシステムプロンプトに出力言語を入れていないため、返答の言語がモデル任せになる（質問や記事の言語に引っ張られる）。クイック質問・入力欄のヒント・空のときの見出し・#30 の断りの文は設定どおり。直し方: 要約と同じく `getLanguageName(outputLanguage)` でルールに「Answer in <言語>」を足し、`useArticleAi.js` から `settings.outputLanguage` を渡す。英語の記事に日本語で質問する場合と、日本語の記事で出力言語を英語にした場合を、LFM2.5 と LFM3 で確かめる。
+- **（2026-12-08 に実装済み。2026-12-08 の節を参照）次にやること: react-native-executorch を 1.0.0 に上げる**（2026-12-08 に npm のパッケージと HF で確認。1.0.0 は 2026-12-07 公開、中身は ExecuTorch 1.6）。アプリが使う API（`download`・`wrapAsync`・`createLLMRunner`・`createChatPreprocessor`・`parseTokenizerConfig`）は 0.11.1 から変わっていない。peer deps（RN ≥0.83、worklets <0.14、blob-util、background-downloader）は今のままで満たす。上げて得をするのは JSON Schema で出力を縛る生成（#1668）で、要約・シグナル・#29 のダイジェストの JSON 崩れと直し用プロンプトの再試行が減る見込み（executorch のモデルだけ。小さいモデルほど効く）。モデルの取り直しは問題にしない。手順:
   1. `react-native-executorch` を 1.0.0 に上げる。
   2. `src/ai/executorch/files.js` の `cachePathFor`（ライブラリ内部の写し）をやめ、1.0.0 で公開された `getResourceCachePath` を使う。1.0.0 は改名された HF リポジトリを旧 URL のハッシュで保存する（`fetcher/renamedRepos.ts`）ので、写しのままだとずれる。
   3. 登録済みモデルの URL が `resolve/v1.0.0` に変わり保存先も変わるので、`EXECUTORCH_STORE_VERSION` を 3 に上げ、古いファイルを消す（全員が取り直しになる）。
   4. Qwen3.5（0.8B / 2B）: 1.0.0 のモデル一覧に入っておらず、HF の `Qwen3.5-ExecuTorch` のタグは v0.9.0・v0.10.0・v0.11.0 だけ（v1.0.0 は 404）。v0.11.0 のファイル（ExecuTorch 1.4 版）が 1.6 で動くか実機で試し、動かなければ選べるモデルから外す。
-  5. 要約・シグナル・ダイジェストの JSON 生成で、executorch のモデルには JSON Schema の縛りを使う。
+  5. 要約・シグナルの JSON 生成で、executorch のモデルには JSON Schema の縛りを使う（ダイジェストは JSON ではないので対象外）。
 - **次の更新に入れる**（2026-12-08 決定）: #33 リーダーモードの画像保存。`expo-media-library` を足すのでストアのビルドが要り、executorch 1.0.0 への更新と同じビルドにまとめる。
 - **次の候補**: #29 の話題分けを記事一覧の表示中に裏で済ませる（#25 と同じ仕組み）。全体チャット段階 A（8GB 以上の端末は Gemma 4 E2B、それ以外は LFM3）。Lab の「Bench-only models」の Delete で、本番が使うモデル（LFM3、d1 2B、bge-m3）のファイルまで消せてしまうので、消す前に止める。
 
@@ -357,6 +374,20 @@ j/k: 記事移動、Enter/o: 詳細を開く、m: 既読トグル、s: お気に
 **検証**: 付けると未読件数が減り Later タブに出て、バッジの件数が増えること。開くと Later から消え、「まだ残す」で戻ること。期限切れの記事が Later から消えること。アプリを再起動しても印が残ること。13 mini で 5 つのタブのラベルが切れないこと。
 
 ### 33. リーダーモードの画像保存（1 枚ずつ・まとめて）【P2・小・次の更新に入れる】
+
+**実装済み（2026-12-08、実機確認待ち）**:
+- `src/utils/articleImages.js`: URL の拾い方、ダウンロード、保存、長押しメニュー（iOS は ActionSheet、Android は Alert）。
+- SDK 58 の `expo-media-library` は新しい API になっている。`saveToLibraryAsync` は本体から呼ぶと例外になるので、`Asset.create(fileUri)` を使う。
+- 許可は追加だけ（`requestPermissionsAsync(true)`）。
+- 本文（`ArticleReader.js`）: `img` のレンダラーで長押しを取る。リンクの中の画像は、タップをそのリンクに渡す（`Pressable` がタップを奪うため）。
+- 翻訳表示（`ArticleTranslatedView`）: 同じく長押しで保存・共有できる（ユーザー決定）。
+- まとめて保存: 記事画面のメニューは無いので、リーダーモードのヘッダーに「⬇ Images (N)」を出した。確認 → 「3/12」の進み具合 → 結果のトースト。
+- 共有: iOS は画像そのもの、Android は `Share` が文字しか渡せないので URL を共有する。
+- `app.json`:
+  - iOS に `NSPhotoLibraryAddUsageDescription` を足した。
+  - expo-media-library の plugin は `granularPermissions: []` にした。
+  - Android の `READ_MEDIA_*`、`READ_EXTERNAL_STORAGE`、`ACCESS_MEDIA_LOCATION` を `blockedPermissions` に入れた。Google Play の写真と動画の権限の申告を避けるため。Android 13 以降は書き込みだけなら権限が要らず、11 以降は MediaStore に権限なしで足せる。10 以下は `WRITE_EXTERNAL_STORAGE` を使う（残してある）。
+- 13 mini でヘッダーの幅が足りるかを見る（Back、Share、Images、Exit Reader の 4 つが並ぶ）。
 
 **背景**（2026-12-08）: リーダーモードで記事内の画像を端末に保存したい。今の `src/components/ArticleReader.js` は `react-native-render-html` で本文を描き、画像には何もしていない（リンクのタップだけ処理）。
 
