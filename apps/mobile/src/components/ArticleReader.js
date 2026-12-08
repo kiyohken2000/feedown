@@ -8,13 +8,31 @@ import {
   ScrollView,
   useWindowDimensions,
   Linking,
+  Platform,
+  Pressable,
 } from 'react-native'
 import RenderHtml from 'react-native-render-html'
 import { colors, fontSize, getThemeColors } from '../theme'
 import { useTheme } from '../contexts/ThemeContext'
 import ArticleTranslatedView from './article/ArticleTranslatedView'
+import { imageUrlFromAttributes, resolveUrl, showImageMenu } from '../utils/articleImages'
+import { showToast, showErrorToast } from '../utils/showToast'
 
-export default function ArticleReader({ article, onLinkPress, translation }) {
+// Href of the <a> an image sits in, if any
+function enclosingHref(tnode) {
+  for (let n = tnode.parent; n; n = n.parent) {
+    if (n.tagName === 'a') return n.attributes?.href || null
+  }
+  return null
+}
+
+function notifyImageResult({ ok, title, body }) {
+  if (ok) showToast({ title, body })
+  else showErrorToast({ title, body })
+}
+
+// baseUrl: the article URL, to resolve relative image URLs (#33)
+export default function ArticleReader({ article, onLinkPress, translation, baseUrl }) {
   const { width } = useWindowDimensions()
   const { isDarkMode, getFontSizeConfig } = useTheme()
   const theme = getThemeColors(isDarkMode)
@@ -143,8 +161,35 @@ export default function ArticleReader({ article, onLinkPress, translation }) {
     },
   }), [theme, isDarkMode, fontConfig])
 
+  const openLink = useMemo(
+    () => (href) => (onLinkPress ? onLinkPress(href) : Linking.openURL(href)),
+    [onLinkPress],
+  )
+
+  // Long press on an image: save / share (#33). Web saves from the browser.
+  const onImageLongPress = useMemo(
+    () => (Platform.OS === 'web' ? null : (url) => showImageMenu(url, notifyImageResult)),
+    [],
+  )
+
   // Custom renderers for specific tags
   const renderers = useMemo(() => ({
+    // The long press would otherwise also take the tap from an image inside
+    // a link, so the tap is passed on to that link here
+    img: ({ InternalRenderer, tnode, ...props }) => {
+      if (!onImageLongPress) return <InternalRenderer tnode={tnode} {...props} />
+      const href = enclosingHref(tnode)
+      const url = imageUrlFromAttributes(tnode.attributes, baseUrl)
+      return (
+        <Pressable
+          onLongPress={url ? () => onImageLongPress(url) : undefined}
+          onPress={href ? () => openLink(href) : undefined}
+          delayLongPress={400}
+        >
+          <InternalRenderer tnode={tnode} {...props} />
+        </Pressable>
+      )
+    },
     // Custom link handler
     a: ({ TDefaultRenderer, tnode, ...props }) => {
       const href = tnode.attributes.href
@@ -153,18 +198,12 @@ export default function ArticleReader({ article, onLinkPress, translation }) {
           {...props}
           tnode={tnode}
           onPress={() => {
-            if (href) {
-              if (onLinkPress) {
-                onLinkPress(href)
-              } else {
-                Linking.openURL(href)
-              }
-            }
+            if (href) openLink(href)
           }}
         />
       )
     },
-  }), [onLinkPress])
+  }), [openLink, onImageLongPress, baseUrl])
 
   // Render props for images
   const renderersProps = useMemo(() => ({
@@ -287,6 +326,9 @@ export default function ArticleReader({ article, onLinkPress, translation }) {
             paragraphs={translation.translatedParagraphs}
             theme={theme}
             fontConfig={fontConfig}
+            onImageLongPress={
+              onImageLongPress ? (src) => onImageLongPress(resolveUrl(src, baseUrl)) : undefined
+            }
           />
         ) : (
           <RenderHtml

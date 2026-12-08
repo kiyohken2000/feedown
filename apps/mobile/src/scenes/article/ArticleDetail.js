@@ -8,6 +8,8 @@ import {
   ScrollView,
   Image,
   ActivityIndicator,
+  Alert,
+  Platform,
   Share,
 } from 'react-native'
 import { useNavigation, useRoute } from '@react-navigation/native'
@@ -25,6 +27,7 @@ import { detectLanguage } from '../../ai/languageDetect'
 import { OUTPUT_LANGUAGES } from '../../ai/aiStorage'
 import { createApiClient } from '../../utils/api'
 import { showToast, showErrorToast } from '../../utils/showToast'
+import { ensureSavePermission, extractImageUrls, saveImagesToLibrary } from '../../utils/articleImages'
 
 function getLanguageNativeName(code) {
   return OUTPUT_LANGUAGES.find((l) => l.code === code)?.nativeLabel ?? code
@@ -224,6 +227,50 @@ export default function ArticleDetail() {
     Linking.openURL(url)
   }, [])
 
+  // Save every image of the reader content to the photo library (#33).
+  // Not on web: the browser saves images itself.
+  const readerImageUrls = useMemo(
+    () => (Platform.OS === 'web' || !readerContent?.content ? [] : extractImageUrls(readerContent.content, article.url)),
+    [readerContent?.content, article.url],
+  )
+  // { done, total } while saving
+  const [imageSave, setImageSave] = useState(null)
+  const leftRef = useRef(false)
+  useEffect(() => () => { leftRef.current = true }, [])
+
+  const saveAllImages = useCallback(async () => {
+    const urls = readerImageUrls
+    if (!(await ensureSavePermission())) return
+    setImageSave({ done: 0, total: urls.length })
+    const { saved, failed } = await saveImagesToLibrary(urls, {
+      onProgress: (done, total) => { if (!leftRef.current) setImageSave({ done, total }) },
+      shouldStop: () => leftRef.current,
+    })
+    if (leftRef.current) return
+    setImageSave(null)
+    const title = failed > 0 ? `${saved} saved, ${failed} failed` : `${saved} images saved`
+    if (saved === 0) {
+      showErrorToast({ title: 'Could not save images', body: 'The site may not allow downloading them.' })
+    } else if (failed > 0) {
+      showToast({ title, body: 'Some sites do not allow downloading images.', type: 'info' })
+    } else {
+      showToast({ title })
+    }
+  }, [readerImageUrls])
+
+  const handleSaveImages = useCallback(() => {
+    if (imageSave || readerImageUrls.length === 0) return
+    const n = readerImageUrls.length
+    Alert.alert(
+      'Save images',
+      `Save ${n} image${n === 1 ? '' : 's'} from this article to Photos?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Save', onPress: saveAllImages },
+      ],
+    )
+  }, [imageSave, readerImageUrls, saveAllImages])
+
   // Handle share
   const handleShare = useCallback(async () => {
     try {
@@ -272,6 +319,23 @@ export default function ArticleDetail() {
           <TouchableOpacity onPress={handleShare} style={styles.shareButton}>
             <Text style={styles.shareButtonText}>Share</Text>
           </TouchableOpacity>
+          {readerMode && readerImageUrls.length > 0 && (
+            <TouchableOpacity
+              onPress={handleSaveImages}
+              disabled={!!imageSave}
+              style={styles.saveImagesButton}
+              accessibilityLabel={`Save ${readerImageUrls.length} images`}
+            >
+              {imageSave ? (
+                <View style={styles.saveImagesProgress}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.saveImagesText}>{imageSave.done}/{imageSave.total}</Text>
+                </View>
+              ) : (
+                <Text style={styles.saveImagesText}>⬇ Images ({readerImageUrls.length})</Text>
+              )}
+            </TouchableOpacity>
+          )}
           {readerMode && (
             <TouchableOpacity onPress={handleReaderMode} style={styles.exitReaderButton}>
               <Text style={[styles.exitReaderText, { color: theme.textMuted }]}>Exit Reader</Text>
@@ -286,6 +350,7 @@ export default function ArticleDetail() {
           article={readerContent}
           onLinkPress={handleLinkPress}
           translation={translation}
+          baseUrl={article.url}
         />
       ) : (
         /* Default Article View */
@@ -455,6 +520,19 @@ const styles = StyleSheet.create({
   shareButtonText: {
     fontSize: fontSize.small,
     color: colors.white,
+    fontWeight: '600',
+  },
+  saveImagesButton: {
+    paddingVertical: 4,
+  },
+  saveImagesProgress: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  saveImagesText: {
+    fontSize: fontSize.small,
+    color: colors.primary,
     fontWeight: '600',
   },
   exitReaderButton: {

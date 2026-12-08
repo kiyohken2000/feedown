@@ -34,7 +34,8 @@
         "NSPhotoLibraryUsageDescription": "Use the photo library to change your avatar.",
         "NSCameraUsageDescription": "QRコードをスキャンして簡単にログインするためにカメラを使用します。",
         "CFBundleDevelopmentRegion": "ja_JP",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryAddUsageDescription": "Save images from articles to your photo library."
       },
       "userInterfaceStyle": "automatic"
     },
@@ -49,7 +50,13 @@
         "RECORD_AUDIO"
       ],
       "blockedPermissions": [
-        "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.ACCESS_MEDIA_LOCATION"
       ]
     },
     "packagerOpts": {
@@ -92,7 +99,15 @@
       ],
       "expo-localization",
       "expo-background-task",
-      "./plugins/withOptionalHardwareFeatures"
+      "./plugins/withOptionalHardwareFeatures",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Use the photo library to change your avatar.",
+          "savePhotosPermission": "Save images from articles to your photo library.",
+          "granularPermissions": []
+        }
+      ]
     ],
     "extra": {
       "eas": {
