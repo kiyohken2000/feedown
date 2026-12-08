@@ -13,6 +13,7 @@ import {
   Share,
 } from 'react-native'
 import { useNavigation, useRoute } from '@react-navigation/native'
+import FontIcon from '@expo/vector-icons/FontAwesome'
 import { colors, fontSize, getThemeColors } from '../../theme'
 import { FeedsContext } from '../../contexts/FeedsContext'
 import { useReadLater } from '../../contexts/ReadLaterContext'
@@ -248,7 +249,7 @@ export default function ArticleDetail() {
     })
     if (leftRef.current) return
     setImageSave(null)
-    const title = failed > 0 ? `${saved} saved, ${failed} failed` : `${saved} images saved`
+    const title = failed > 0 ? `${saved} saved, ${failed} failed` : `${saved} image${saved === 1 ? '' : 's'} saved`
     if (saved === 0) {
       showErrorToast({ title: 'Could not save images', body: 'The site may not allow downloading them.' })
     } else if (failed > 0) {
@@ -316,15 +317,29 @@ export default function ArticleDetail() {
           <Text style={styles.backButtonText}>← Back</Text>
         </TouchableOpacity>
         <View style={styles.headerActions}>
-          <TouchableOpacity onPress={handleShare} style={styles.shareButton}>
-            <Text style={styles.shareButtonText}>Share</Text>
-          </TouchableOpacity>
+          {readerMode ? (
+            // Icons only in reader mode: three labelled buttons don't fit
+            <TouchableOpacity
+              onPress={handleShare}
+              style={styles.iconButton}
+              accessibilityLabel="Share"
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <FontIcon name="share" size={18} color={colors.primary} />
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity onPress={handleShare} style={[styles.shareButton, styles.iconLabel]}>
+              <FontIcon name="share" size={12} color={colors.white} />
+              <Text style={styles.shareButtonText}>Share</Text>
+            </TouchableOpacity>
+          )}
           {readerMode && readerImageUrls.length > 0 && (
             <TouchableOpacity
               onPress={handleSaveImages}
               disabled={!!imageSave}
-              style={styles.saveImagesButton}
-              accessibilityLabel={`Save ${readerImageUrls.length} images`}
+              style={[styles.iconButton, styles.iconLabel]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel={`Save ${readerImageUrls.length} image${readerImageUrls.length === 1 ? '' : 's'}`}
             >
               {imageSave ? (
                 <View style={styles.saveImagesProgress}>
@@ -332,12 +347,16 @@ export default function ArticleDetail() {
                   <Text style={styles.saveImagesText}>{imageSave.done}/{imageSave.total}</Text>
                 </View>
               ) : (
-                <Text style={styles.saveImagesText}>⬇ Images ({readerImageUrls.length})</Text>
+                <>
+                  <FontIcon name="download" size={18} color={colors.primary} />
+                  <Text style={styles.saveImagesText}>{readerImageUrls.length}</Text>
+                </>
               )}
             </TouchableOpacity>
           )}
           {readerMode && (
-            <TouchableOpacity onPress={handleReaderMode} style={styles.exitReaderButton}>
+            <TouchableOpacity onPress={handleReaderMode} style={[styles.exitReaderButton, styles.iconLabel]}>
+              <FontIcon name="times" size={14} color={theme.textMuted} />
               <Text style={[styles.exitReaderText, { color: theme.textMuted }]}>Exit Reader</Text>
             </TouchableOpacity>
           )}
@@ -509,7 +528,7 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 18,
   },
   shareButton: {
     paddingVertical: 4,
@@ -522,8 +541,14 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontWeight: '600',
   },
-  saveImagesButton: {
+  iconLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  iconButton: {
     paddingVertical: 4,
+    paddingHorizontal: 4,
   },
   saveImagesProgress: {
     flexDirection: 'row',

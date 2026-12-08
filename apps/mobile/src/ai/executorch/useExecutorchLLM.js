@@ -186,9 +186,10 @@ export function useExecutorchLLM({ model, preventLoad = false }) {
       const schema = jsonSchemaRef.current
       const run = (async () => {
         const compiled = schema && !engine.constraintsBroken ? await constraintsFor(engine, schema) : null
-        // A constrained reply has to start with "{", so reasoning models
-        // (Qwen3) get no room for <think>: turn thinking off instead
-        const enableThinking = compiled && thinkingSetting === undefined ? false : thinkingSetting
+        // Thinking is off unless asked for, as in useLlamaRnLLM: templates
+        // such as LFM3's and Qwen3's default it to on, which spends the token
+        // budget on reasoning (and a JSON-constrained reply can't think anyway)
+        const enableThinking = thinkingSetting ?? false
         engine.runner.reset()
         const prompt = engine.preprocessor.process(messages, messages.length, {
           addGenPrompt: true,

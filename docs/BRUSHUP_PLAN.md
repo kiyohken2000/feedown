@@ -78,6 +78,28 @@
   - 縛り: ログに `[executorch] JSON schema constraint on` が出ること。`off (failed)` が出たら、ワークレットに縛りの関数を渡せていない。
   - チャットの言語: 英語の記事に日本語で質問する、日本語の記事で出力言語を英語にする。LFM2.5 と LFM3 で。
   - #33: 下の「検証」。
+- **iOS シミュレーターで確かめた**（ローカルビルド、iPhone 18 Pro、iOS 27.2）:
+  - **expo-media-library は 58.0.12 に固定した**: `expo install` が入れた 58.0.14 は ExpoModulesCore 58.1 向けにプリコンパイルされていて、起動時に dyld の Symbol missing で落ちた。今の Expo 58.0.20（ExpoModulesCore 58.0.27）に合うのは 58.0.12。Expo を上げるときに一緒に上げる。
+  - 起動時の移行で古いファイルが消え（`removed 3 old files`）、LFM3（llama.rn）はダウンロード済みのまま残った。Qwen3.5 は一覧から消えた。
+  - 要約とシグナル（LFM3 の executorch 版）で `[executorch] JSON schema constraint on` が出て、直しなしで 1 回で読めた。ワークレットに縛りの関数を渡せている。
+  - 出力言語を英語にして、日本語の記事に日本語で質問すると英語で答えた（値段も正しい）。
+  - #33: 長押しのメニュー、1 枚の保存、まとめて保存（「1 image saved」のトースト）は写真に入った。許可を拒否したときの案内はシミュレーターでは試せなかった（アプリの写真の許可が自動で付き直る）。実機で確かめる。
+  - ヘッダーは絵文字をやめて FontAwesome のアイコンにした。リーダーモードでは Share と画像の保存をアイコンだけにした（文字入りの 3 つでは窮屈だったため）。
+- **executorch のモデルは思考を既定で切る**: LFM3 と Qwen3 のテンプレートは `enable_thinking` を既定で true にしていて、executorch 版の LFM3 は要約の前に英語で考え始めた。llama.rn の hook と同じく、指定が無ければ false にした（Qwen3 のチャットも思考しなくなる）。
+- **LFM3 の llama.rn 版と executorch 版を比べた**（シミュレーター、ベンチ画面の要約、思考なし。executorch 版は開発ビルドだけに出る `lfm3_1_7b_executorch`、XNNPACK 8da4w、v0.11.1 の書き出しで 1.0.0 でも読み込めた）:
+
+  | | llama.rn（GGUF Q4） | executorch（XNNPACK） |
+  |---|---|---|
+  | 読み込み | 1.7 s | 4.6 s |
+  | 最初の 1 語 | 21.7 s | 3.0 s |
+  | 読む速さ | 28.5 tok/s | 206.5 tok/s |
+  | 書く速さ | 10.3 tok/s | 36.8 tok/s |
+  | サイズ | 1.02 GB | 1.18 GB |
+
+  - 文章の質はほぼ同じ（どちらも 3 文の指示を守らず箇条書きにした）。
+  - シミュレーターの llama.rn は Metal を使えず CPU だけで動くので、速さの差は実機の差ではない。iPhone Air の実機では llama.rn 版が書く速さ 49.1 tok/s、最初の 1 語 0.5 s。
+  - 実機で比べるなら、executorch 版は iOS で MLX int4 を使う（`models.llm.LFM3_1_7B.MLX_INT4`）。開発ビルドの項目を MLX に変えて、13 mini と iPhone Air で測る。
+  - executorch 版の利点は JSON Schema で縛れること。llama.rn 版の利点は GGUF を d1 2B などと同じ仕組みで扱えることと、今のユーザーがダウンロード済みであること。
 - **1.0.19 のストアの文言**（案。提出前にユーザーと決める）: 記事の画像の保存、要約の安定（JSON Schema）、チャットが出力言語で答える、Qwen3.5 の削除、全モデルのダウンロードし直しが要ること。
 
 ### 2026-12-05 セッション（1.0.18 を出荷）

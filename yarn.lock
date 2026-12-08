@@ -6193,10 +6193,10 @@ expo-manifests@~58.0.1:
   dependencies:
     expo-json-utils "~58.0.1"
 
-expo-media-library@~58.0.14:
-  version "58.0.14"
-  resolved "https://registry.yarnpkg.com/expo-media-library/-/expo-media-library-58.0.14.tgz#2e110b9c52b1ff0b8c99df754b0e0a1a83f7da40"
-  integrity sha512-7j96Q2DUsslfiYSGtW2kZv9HKxkpaujM5yoR+1WDhfY2Z4Rbphhv+ZbrJHRDmTCvzAhqn2duve4aqAW0tWsEhw==
+expo-media-library@58.0.12:
+  version "58.0.12"
+  resolved "https://registry.yarnpkg.com/expo-media-library/-/expo-media-library-58.0.12.tgz#5e71b3a70a6e89bc461ebeb1500db850737c75f7"
+  integrity sha512-QVhjrHJ+O9Gr/ElSdA+Hmu8wQpNmewpo1fCfOCw/T7BXQlo1RD9aosLpD0fjSHm22HOr4nTkJNcFggG6uT8hFQ==
 
 expo-modules-autolinking@~58.0.15:
   version "58.0.15"
