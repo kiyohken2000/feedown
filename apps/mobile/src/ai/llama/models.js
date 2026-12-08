@@ -147,16 +147,36 @@ export const LFM3_1_7B_MODEL = {
   runtime: 'completion',
 }
 
+// LFM2.5 sampling (model card): temperature 0.1, top_k 50, repeat penalty 1.05
+export const LFM2_5_SAMPLING = {
+  temperature: 0.1,
+  top_k: 50,
+  penalty_repeat: 1.05,
+}
+
+// The default LFM2.5 1.2B Instruct as GGUF, for devices below 8 GB:
+// the executorch 1.0 build of the same model keeps ~3 GB resident, over the
+// ~2.1 GB per-app limit of a 4 GB iPhone (see ai/models.js).
+export const LFM2_5_1_2B_INSTRUCT_MODEL = {
+  id: 'LFM2.5-1.2B-Instruct-Q4_K_M',
+  displayName: 'LFM2.5 1.2B Instruct Q4_K_M',
+  url: 'https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main/LFM2.5-1.2B-Instruct-Q4_K_M.gguf',
+  expectedBytes: 730_895_168,
+  minDeviceRamBytes: RAM_TIER.TIER_4GB,
+  sampling: LFM2_5_SAMPLING,
+  runtime: 'completion',
+}
+
 // LFM2.5 1.2B tuned for Japanese (LiquidAI). Same size class as the default
 // executorch LFM2.5 1.2B; no executorch export exists, so it runs on
-// llama.rn. Model card: temperature 0.1, top_k 50, repeat penalty 1.05.
+// llama.rn.
 export const LFM2_5_1_2B_JP_MODEL = {
   id: 'LFM2.5-1.2B-JP-Q4_K_M',
   displayName: 'LFM2.5 1.2B JP Q4_K_M',
   url: 'https://huggingface.co/LiquidAI/LFM2.5-1.2B-JP-GGUF/resolve/main/LFM2.5-1.2B-JP-Q4_K_M.gguf',
   expectedBytes: 730_895_296,
   minDeviceRamBytes: RAM_TIER.TIER_4GB,
-  sampling: { temperature: 0.1, top_k: 50, penalty_repeat: 1.05 },
+  sampling: LFM2_5_SAMPLING,
   runtime: 'completion',
 }
 

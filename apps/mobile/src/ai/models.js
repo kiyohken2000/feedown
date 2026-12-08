@@ -1,6 +1,12 @@
 import { Platform } from 'react-native'
 import { models } from 'react-native-executorch'
-import { RAM_TIER, LFM2_5_1_2B_JP_MODEL, LFM3_1_7B_MODEL } from './llama/models'
+import {
+  RAM_TIER,
+  canRunOnDevice,
+  LFM2_5_1_2B_INSTRUCT_MODEL,
+  LFM2_5_1_2B_JP_MODEL,
+  LFM3_1_7B_MODEL,
+} from './llama/models'
 
 // executorchModel = { modelPath, tokenizerPath, tokenizerConfigPath } as
 // remote URLs from the react-native-executorch 1.0 registry (v1.0.0 exports,
@@ -12,6 +18,15 @@ import { RAM_TIER, LFM2_5_1_2B_JP_MODEL, LFM3_1_7B_MODEL } from './llama/models'
 //
 // Qwen3.5 (0.8B / 2B) was dropped in 1.0.19: it is not in the 1.0 registry
 // and its hub repo has no v1.0.0 (ExecuTorch 1.6) exports.
+
+// Memory: executorch 1.0 (ExecuTorch 1.6) keeps about 3-4x the .pte size
+// resident once an LLM is loaded (XNNPACK's packed weights live on the heap).
+// Measured footprint of the whole app on the iOS simulator, idle ~420 MB:
+//   LFM2.5 350M 1.8 GB, Qwen3 0.6B 2.7 GB, LFM2.5 1.2B 3.0 GB.
+// iPhone 13 mini (4 GB) kills an app at ~2.1 GB, so the default LFM2.5 1.2B
+// crashed at launch there. Hence the RAM gates below, and below 8 GB the
+// default runs the same model as GGUF on llama.rn instead.
+const EXECUTORCH_DEFAULT_OK = canRunOnDevice({ minDeviceRamBytes: RAM_TIER.TIER_8GB }).ok
 
 export const FEEDOWN_DEFAULT_LLM_ID = 'lfm2_5_1_2b_instruct_quantized'
 export const MODEL_DEFINITION_VERSION = '1'
@@ -25,8 +40,12 @@ export const DEFAULT_MAX_INPUT_CHARS = 4000
 
 export const FEEDOWN_LLM_MODELS = [
   {
+    // Same id on every device so the setting and the AI cache carry over;
+    // only the engine differs (see EXECUTORCH_DEFAULT_OK above)
     id: 'lfm2_5_1_2b_instruct_quantized',
-    executorchModel: models.llm.LFM2_5_1_2B.XNNPACK_8DA4W,
+    ...(EXECUTORCH_DEFAULT_OK
+      ? { executorchModel: models.llm.LFM2_5_1_2B.XNNPACK_8DA4W }
+      : { engine: 'llama_rn', llamaModel: LFM2_5_1_2B_INSTRUCT_MODEL }),
     displayName: 'LFM 2.5 - 1.2B Instruct',
     recommendation: 'recommended',
     features: ['summary'],
@@ -65,6 +84,7 @@ export const FEEDOWN_LLM_MODELS = [
     features: ['summary'],
     notes: 'Lightweight. Good starting point for testing.',
     maxInputChars: 4000,
+    minDeviceRamBytes: RAM_TIER.TIER_8GB,
   },
   {
     id: 'qwen3_1_7b_quantized',
@@ -74,6 +94,7 @@ export const FEEDOWN_LLM_MODELS = [
     features: ['summary'],
     notes: 'Higher quality, higher memory usage.',
     maxInputChars: 5000,
+    minDeviceRamBytes: RAM_TIER.TIER_8GB,
   },
   {
     id: 'lfm2_5_350m_quantized',
@@ -83,6 +104,7 @@ export const FEEDOWN_LLM_MODELS = [
     features: ['summary'],
     notes: 'For low-memory devices.',
     maxInputChars: 3000,
+    minDeviceRamBytes: RAM_TIER.TIER_6GB,
   },
   {
     // executorch 0.9.1 で追加。iOS は MLX int4 (~2.89 GB), Android は

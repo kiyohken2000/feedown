@@ -55,10 +55,20 @@ async function migrateExecutorchStore(loaded) {
   if (loaded.executorchStoreVersion === EXECUTORCH_STORE_VERSION) return loaded
   const removed = await removeAllModelFiles()
   console.log(`[ai] executorch store → v${EXECUTORCH_STORE_VERSION}: removed ${removed} old files`)
-  // llama.rn models (LFM3) keep their GGUF files in another directory
-  const keptIds = (loaded.downloadedModelIds ?? []).filter(
-    (id) => engineOf(getModelById(id)) === 'llama_rn',
-  )
+  // llama.rn models (LFM3) keep their GGUF files in another directory. Check
+  // the file: below 8 GB the default id is now a llama.rn model too, and its
+  // old executorch download must not count as the GGUF being there.
+  const ids = loaded.downloadedModelIds ?? []
+  const hasGguf = await Promise.all(ids.map(async (id) => {
+    const model = getModelById(id)
+    if (engineOf(model) !== 'llama_rn') return false
+    try {
+      return (await getLlamaModelStatus(model.llamaModel)).downloaded
+    } catch {
+      return false
+    }
+  }))
+  const keptIds = ids.filter((_, i) => hasGguf[i])
   const next = {
     ...loaded,
     executorchStoreVersion: EXECUTORCH_STORE_VERSION,
