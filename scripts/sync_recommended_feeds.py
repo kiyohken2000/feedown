@@ -62,7 +62,7 @@ RECOMMENDED_FEEDS = [
     { "name": "GIGAZINE", "url": "https://gigazine.net/news/rss_2.0/" },
     { "name": "Rocket News 24", "url": "http://feeds.rocketnews24.com/rocketnews24" },
     { "name": "Weekly ASCII Plus", "url": "http://weekly.ascii.jp/cate/1/rss.xml" },
-    { "name": "Gizmodo", "url": "http://feeds.gizmodo.jp/rss/gizmodo/index.xml" },
+    { "name": "Gizmodo", "url": "https://www.gizmodo.jp/feed/index.xml" },
     { "name": "Lifehacker", "url": "http://www.lifehacker.jp/index.xml" },
     { "name": "WIRED.jp", "url": "http://wired.jp/rssfeeder/" },
     { "name": "CNET Japan", "url": "http://feed.japan.cnet.com/rss/index.rdf" },
@@ -91,7 +91,6 @@ RECOMMENDED_FEEDS = [
     { "name": "Tom's Hardware", "url": "https://www.tomshardware.com/feeds.xml" },
     { "name": "TechPowerUp News", "url": "https://www.techpowerup.com/rss/news" },
     { "name": "TechPowerUp Reviews", "url": "https://www.techpowerup.com/rss/reviews" },
-    { "name": "HEXUS.net", "url": "https://www.hexus.net/rss/" },
     { "name": "Wccftech", "url": "https://wccftech.com/feed/" },
 ]
 # =============================================================================
