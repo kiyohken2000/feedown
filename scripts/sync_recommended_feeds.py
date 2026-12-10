@@ -92,6 +92,13 @@ RECOMMENDED_FEEDS = [
     { "name": "TechPowerUp News", "url": "https://www.techpowerup.com/rss/news" },
     { "name": "TechPowerUp Reviews", "url": "https://www.techpowerup.com/rss/reviews" },
     { "name": "Wccftech", "url": "https://wccftech.com/feed/" },
+    { "name": "TechSpot", "url": "https://www.techspot.com/backend.xml" },
+    { "name": "eTeknix", "url": "https://www.eteknix.com/feed/" },
+    { "name": "TweakTown", "url": "https://www.tweaktown.com/news-feed/" },
+    { "name": "Phoronix", "url": "https://www.phoronix.com/rss.php" },
+    { "name": "ServeTheHome", "url": "https://www.servethehome.com/feed/" },
+    { "name": "Neowin", "url": "https://www.neowin.net/news/rss/" },
+    { "name": "Notebookcheck", "url": "https://www.notebookcheck.net/News.152.100.html" },
 ]
 # =============================================================================
 
